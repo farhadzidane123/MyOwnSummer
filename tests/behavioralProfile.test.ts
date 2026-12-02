@@ -6,6 +6,7 @@ import {
   computeTimeEstimationMultiplier,
   computeTopLowEnergyBlocker,
 } from '../src/profile/behavioralProfile';
+import { generateDemoHistory } from '../src/demo/seed';
 import type { Obstacle, SessionRow } from '../src/db/schema';
 
 const HOUR = 3600_000;
@@ -224,7 +225,9 @@ describe('computeBehavioralProfile', () => {
     expect(p.bestTimeOfDay).toBe(20);
     expect(p.adaptations.length).toBeGreaterThan(0);
     expect(p.adaptations.some((a) => a.includes('padded'))).toBe(true);
-    expect(p.adaptations.some((a) => a.includes('too_big'))).toBe(true);
+    // 2.3: humanized blocker copy, no raw enum leaked.
+    expect(p.adaptations.some((a) => a.includes('too big'))).toBe(true);
+    expect(p.adaptations.some((a) => a.includes('too_big'))).toBe(false);
     expect(p.adaptations.some((a) => a.toLowerCase().includes('evening'))).toBe(true);
   });
 
@@ -239,5 +242,36 @@ describe('computeBehavioralProfile', () => {
       row({ estimatedMinutes: 10, actualMinutes: 14 }),
     ]);
     expect(after.timeEstimationMultiplier).not.toBe(before.timeEstimationMultiplier);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Demo Mode seed (2.4): the seeded history must produce a visibly adapted
+// profile so the Day 1 vs Day 14 demo contrast lands.
+// ---------------------------------------------------------------------------
+
+describe('generateDemoHistory + profile', () => {
+  it('seeds 14 days that yield a strongly adapted profile', () => {
+    const rows = generateDemoHistory(new Date(2026, 11, 1, 12, 0, 0).getTime());
+    expect(rows.length).toBeGreaterThanOrEqual(14);
+
+    const p = computeBehavioralProfile(rows);
+    // Evening overruns baked into the seed: multiplier well above 1.2.
+    expect(p.timeEstimationMultiplier).toBeGreaterThan(1.2);
+    // Low-energy sessions blocked by "too big" most of the time.
+    expect(p.topLowEnergyBlocker).toBe('too_big');
+    // Multiple visible adaptations for the pill.
+    expect(p.adaptations.length).toBeGreaterThanOrEqual(3);
+    // Evening-dominant history: best time should be hour 13 or 20.
+    expect([13, 20]).toContain(p.bestTimeOfDay);
+  });
+
+  it('covers all 14 days ending today, mostly evening sessions', () => {
+    const now = new Date(2026, 11, 15, 9, 0, 0).getTime();
+    const rows = generateDemoHistory(now);
+    const days = new Set(rows.map((r) => new Date(r.startedAt).toDateString()));
+    expect(days.size).toBe(14);
+    const hours = new Set(rows.map((r) => r.hourOfDay));
+    expect(hours.has(20)).toBe(true);
   });
 });

@@ -283,8 +283,18 @@ export function computeBehavioralProfile(rows: SessionRow[]): BehavioralProfile 
 
   const blockerUsed = topLowEnergyBlocker !== null;
   if (blockerUsed) {
+    // Human-readable phrasing — no raw enum values in user-facing copy.
+    const blockerLabel: Record<string, string> = {
+      too_big: 'steps feeling too big',
+      distracted: 'getting distracted',
+      unclear: 'the next action being unclear',
+      tired: 'tiredness',
+      interrupted: 'interruptions',
+      no_time: 'running out of time',
+      other: 'something else',
+    };
     adaptations.push(
-      `On low-energy days your top blocker is "${topLowEnergyBlocker}", so the first step starts extra small.`,
+      `On low-energy days your most common blocker is ${blockerLabel[topLowEnergyBlocker] ?? topLowEnergyBlocker}, so the first step starts extra small.`,
     );
   }
 
