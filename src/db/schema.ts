@@ -62,6 +62,11 @@ export function openDB(): Promise<AnchorDB> {
 // Small typed promise helpers over IDB (no external dependency)
 // ---------------------------------------------------------------------------
 
+/**
+ * Typed transaction helper. Resolves on transaction.oncomplete and rejects
+ * on transaction error/abort, so a request whose transaction later aborts
+ * (quota errors, version conflicts) can never be treated as success.
+ */
 function tx<T>(
   db: AnchorDB,
   store: string,
@@ -71,8 +76,14 @@ function tx<T>(
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(store, mode);
     const request = run(transaction.objectStore(store));
-    request.onsuccess = () => resolve(request.result);
+    let result: T | undefined;
+    request.onsuccess = () => {
+      result = request.result;
+    };
     request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => resolve(result as T);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
   });
 }
 

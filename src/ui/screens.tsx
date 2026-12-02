@@ -290,6 +290,8 @@ export function useAnchorFlow(
   /** Stall seconds accumulated in refs so callbacks never read stale state. */
   const stallSecondsRef = useRef(0);
   const stallReasonsRef = useRef<StallReason[]>([]);
+  /** In-flight guard: a double-tapped outcome button must not insert twice. */
+  const loggingRef = useRef(false);
 
   const pickEnergy = useCallback((e: EnergyLevel) => {
     setEnergy(e);
@@ -442,55 +444,63 @@ export function useAnchorFlow(
   const logOutcome = useCallback(
     async (outcome: Outcome, obstacle?: Obstacle) => {
       if (screen.name !== 'outcome') return;
-      const finishedAt = Date.now();
-      const row: SessionRow = {
-        id: stalledRowRef.current?.id, // 1.6c: update the stalled row in place
-        startedAt: screen.startedAt,
-        hourOfDay: new Date(screen.startedAt).getHours(),
-        energy,
-        taskText: screen.taskText,
-        stepIndex: screen.stepIndex,
-        stepText: screen.steps[screen.stepIndex]?.text ?? '',
-        // Rescued rows: write the ORIGINAL estimate, not the mutated 2-minute
-        // value, so the multiplier never learns from rescue durations.
-        estimatedMinutes: originalEstimateRef.current ?? screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5,
-        endTimestamp: screen.endTimestamp,
-        actualMinutes: Math.max(1, Math.round((finishedAt - screen.startedAt) / 60_000)),
-        outcome,
-        obstacle,
-        stallSeconds: stallSecondsRef.current,
-        stallReasons: [...stallReasonsRef.current],
-        stepCount: screen.steps.length,
-        wasRescued: rescueUsed,
-      };
-      if (stalledRowRef.current) {
-        await updateRow(row); // put() updates by keyPath id
-      } else {
-        await addRow(row);
-      }
-
-      // Reset per-session tracking.
-      stallSecondsRef.current = 0;
-      stallReasonsRef.current = [];
-      stalledRowRef.current = null;
-      originalEstimateRef.current = null;
-      setRescueUsed(false);
-
-      // 1.9: after a done/partly-done step, advance to the next step of the
-      // SAME task — the one-task-at-a-time loop — instead of restarting.
-      const nextIndex = screen.stepIndex + 1;
-      if (outcome !== 'skipped' && nextIndex < screen.steps.length) {
-        setScreen({
-          name: 'steps',
+      // Double-tap guard: a second tap lands before the screen transition
+      // finishes; it must not insert a second row.
+      if (loggingRef.current) return;
+      loggingRef.current = true;
+      try {
+        const finishedAt = Date.now();
+        const row: SessionRow = {
+          id: stalledRowRef.current?.id, // 1.6c: update the stalled row in place
+          startedAt: screen.startedAt,
+          hourOfDay: new Date(screen.startedAt).getHours(),
+          energy,
           taskText: screen.taskText,
-          steps: screen.steps,
-          source: screen.source,
-        });
-        return;
+          stepIndex: screen.stepIndex,
+          stepText: screen.steps[screen.stepIndex]?.text ?? '',
+          // Rescued rows: write the ORIGINAL estimate, not the mutated 2-minute
+          // value, so the multiplier never learns from rescue durations.
+          estimatedMinutes: originalEstimateRef.current ?? screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5,
+          endTimestamp: screen.endTimestamp,
+          actualMinutes: Math.max(1, Math.round((finishedAt - screen.startedAt) / 60_000)),
+          outcome,
+          obstacle,
+          stallSeconds: stallSecondsRef.current,
+          stallReasons: [...stallReasonsRef.current],
+          stepCount: screen.steps.length,
+          wasRescued: rescueUsed,
+        };
+        if (stalledRowRef.current) {
+          await updateRow(row); // put() updates by keyPath id
+        } else {
+          await addRow(row);
+        }
+
+        // Reset per-session tracking.
+        stallSecondsRef.current = 0;
+        stallReasonsRef.current = [];
+        stalledRowRef.current = null;
+        originalEstimateRef.current = null;
+        setRescueUsed(false);
+
+        // 1.9: after a done/partly-done step, advance to the next step of the
+        // SAME task — the one-task-at-a-time loop — instead of restarting.
+        const nextIndex = screen.stepIndex + 1;
+        if (outcome !== 'skipped' && nextIndex < screen.steps.length) {
+          setScreen({
+            name: 'steps',
+            taskText: screen.taskText,
+            steps: screen.steps,
+            source: screen.source,
+          });
+          return;
+        }
+        // Task finished (or skipped past the end): fresh check-in.
+        setScreen({ name: 'checkin' });
+        setTaskDraft('');
+      } finally {
+        loggingRef.current = false;
       }
-      // Task finished (or skipped past the end): fresh check-in.
-      setScreen({ name: 'checkin' });
-      setTaskDraft('');
     },
     [screen, energy, addRow, updateRow, rescueUsed],
   );

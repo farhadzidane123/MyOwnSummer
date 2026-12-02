@@ -19,7 +19,7 @@ import { inspectPayload } from './llm/breakdown';
 import type { OutboundPayload } from './privacy/masking';
 
 export default function App(): JSX.Element {
-  const { profile, demoState, demoBusy, setDemo, addRow, updateRow } = useAnchorStore();
+  const { profile, demoState, demoBusy, storageError, setDemo, addRow, updateRow } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
   const flow = useAnchorFlow(profile, addRow, updateRow);
 
@@ -61,6 +61,13 @@ export default function App(): JSX.Element {
         onToggleDemo={toggleDemo}
         onInspect={openInspector}
       />
+      {storageError && (
+        <div className="mx-4 mt-3 rounded-xl border border-red-800 bg-red-900/40 p-3 text-sm text-red-100">
+          Storage unavailable — sessions can't be saved. Private-browsing mode or a full
+          browser storage quota is usually the cause. The timer and steps still work, but
+          nothing will be remembered.
+        </div>
+      )}
       <main className="flex-1">
         {flow.screen.name === 'checkin' && <CheckinScreen onPick={flow.pickEnergy} />}
         {flow.screen.name === 'task' && (

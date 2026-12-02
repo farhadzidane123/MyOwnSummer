@@ -25,16 +25,23 @@ export function useAnchorStore() {
   const [db, setDb] = useState<AnchorDB | null>(null);
   const [rows, setRows] = useState<SessionRow[]>([]);
   const [demoState, setDemoState] = useState<DemoState>('off');
+  /** True when IndexedDB failed to open — writes would silently drop. */
+  const [storageError, setStorageError] = useState(false);
   /** True while a Demo Mode toggle is writing/clearing rows (double-tap guard). */
   const [demoBusy, setDemoBusy] = useState(false);
   const demoBusyRef = useRef(false);
 
-  // Open the DB once.
+  // Open the DB once. A failed open surfaces as a visible error state
+  // instead of silently dropping every later write.
   useEffect(() => {
     let cancelled = false;
-    openDB().then((d) => {
-      if (!cancelled) setDb(d);
-    });
+    openDB()
+      .then((d) => {
+        if (!cancelled) setDb(d);
+      })
+      .catch(() => {
+        if (!cancelled) setStorageError(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -109,6 +116,7 @@ export function useAnchorStore() {
     profile,
     demoState,
     demoBusy,
+    storageError,
     setDemo,
     addRow,
     updateRow,
