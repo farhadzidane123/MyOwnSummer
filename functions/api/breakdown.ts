@@ -163,7 +163,7 @@ function buildSystemPrompt(body: BreakdownRequest): string {
   const stallThreshold = clamp(profile.stallThreshold, 1, 6);
   if (stallThreshold !== null && stallThreshold < 5) {
     profileLines.push(
-      `- Stalls historically rise after step ${stallThreshold}. Never show more than ${stallThreshold} steps in sequence; keep the breakdown short.`,
+      `- Stalls historically rise after step ${stallThreshold}. Keep the breakdown at or under ${stallThreshold} steps.`,
     );
   }
   const blocker =
@@ -187,12 +187,18 @@ function buildSystemPrompt(body: BreakdownRequest): string {
     );
   }
 
+  // maxSteps (used in the step-count rule below) reconciles the count cap
+  // with the stall threshold so the two lines never contradict.
+  const maxSteps = stallThreshold !== null ? Math.min(stallThreshold, 6) : 6;
+
   return [
     'You break a single task down into tiny, concrete, immediately-startable steps for a person with ADHD.',
     'Rules:',
     '- First step must be a physical micro-action that takes 2 minutes or less. Never generic ("research and outline"); always concrete ("open the doc and type a terrible title").',
     '- Each step states one action, names the exact tool/file/place, and includes an estimated duration in minutes.',
-    '- 3-6 steps total. Short sentences.',
+    // Reconciled with the stall-threshold profile line below: one cap, no
+    // contradiction between "3-6" and "at most N".
+    `- At most ${maxSteps} steps, 2-6 total. Short sentences.`,
     `- ${energyGuidance[energy]}`,
     ...(profileLines.length > 0
       ? ["Behavioral profile (learned from this user's own sessions):", ...profileLines]

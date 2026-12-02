@@ -1,6 +1,7 @@
 // Anchor service worker: cache the app shell so the QR-code demo opens
 // instantly on a phone. Never caches /api/breakdown responses.
-const CACHE = 'anchor-v1';
+// Versioned cache name — bump on every deploy so stale caches are evicted.
+const CACHE = 'anchor-v2';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -29,8 +30,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put('/', copy));
+          // Cache only successful same-origin responses, never errors.
+          if (res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put('/', copy));
+          }
           return res;
         })
         .catch(() => caches.match('/')),
@@ -45,8 +49,12 @@ self.addEventListener('fetch', (event) => {
         (hit) =>
           hit ??
           fetch(event.request).then((res) => {
-            const copy = res.clone();
-            caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+            // Cache only successful same-origin responses, never errors or
+            // opaque cross-origin bodies.
+            if (res.ok && res.type === 'basic') {
+              const copy = res.clone();
+              caches.open(CACHE).then((cache) => cache.put(event.request, copy));
+            }
             return res;
           }),
       ),
