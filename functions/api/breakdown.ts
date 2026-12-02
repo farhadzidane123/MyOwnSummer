@@ -67,6 +67,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ error: `taskText exceeds ${MAX_TASK_TEXT_LENGTH} characters` }, 413);
   }
 
+  // 4.4: in-isolate rate limit — max ~20 requests/minute per origin/IP.
+  // This is best-effort (a single isolate's memory); a Cloudflare
+  // rate-limiting rule on the /api/breakdown route should back this in
+  // production to cap spend across all isolates.
+  const clientKey = origin || (request.headers.get('CF-Connecting-IP') ?? 'unknown');
+  if (isRateLimited(clientKey)) {
+    return json({ error: 'rate limit exceeded, try again shortly' }, 429);
+  }
+
   const baseUrl = (env.LLM_BASE_URL ?? '').replace(/\/+$/, '');
   if (!baseUrl || !env.LLM_API_KEY) {
     // Misconfigured proxy behaves like an API failure: client shows fallback.
@@ -80,21 +89,33 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     { role: 'user', content: body.taskText },
   ];
 
-  const upstream = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${env.LLM_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: env.LLM_MODEL ?? 'gpt-4o-mini',
-      stream: true,
-      temperature: 0.7,
-      // Token cap: main cost control (business model section).
-      max_tokens: 600,
-      messages,
-    }),
-  });
+  // request.signal is forwarded so an abandoned client request cancels the
+  // upstream stream instead of burning tokens to completion.
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.LLM_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: env.LLM_MODEL ?? 'gpt-4o-mini',
+        stream: true,
+        temperature: 0.7,
+        // Token cap: main cost control (business model section).
+        max_tokens: 600,
+        messages,
+      }),
+      signal: request.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      // Client went away — nothing to clean up (stateless by design).
+      return json({ error: 'client cancelled' }, 499);
+    }
+    return json({ error: 'upstream fetch failed' }, 502);
+  }
 
   if (!upstream.ok || !upstream.body) {
     return json({ error: `upstream ${upstream.status}` }, 502);
@@ -186,3 +207,32 @@ function json(data: unknown, status: number): Response {
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
+
+// ---------------------------------------------------------------------------
+// In-isolate rate limiter
+// ---------------------------------------------------------------------------
+
+const RATE_LIMIT_MAX = 20; // requests per window per client
+const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
+/** client key -> timestamps of requests inside the current window. */
+const rateHits = new Map<string, number[]>();
+
+/** Best-effort per-isolate limit; back with a Cloudflare rate-limit rule in production. */
+function isRateLimited(clientKey: string): boolean {
+  const now = Date.now();
+  const hits = (rateHits.get(clientKey) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  if (hits.length >= RATE_LIMIT_MAX) {
+    rateHits.set(clientKey, hits);
+    return true;
+  }
+  hits.push(now);
+  rateHits.set(clientKey, hits);
+  // Prune stale entries so the map cannot grow without bound.
+  if (rateHits.size > 1000) {
+    for (const [key, ts] of rateHits) {
+      if (ts.every((t) => now - t >= RATE_LIMIT_WINDOW_MS)) rateHits.delete(key);
+    }
+  }
+  return false;
+}
+
