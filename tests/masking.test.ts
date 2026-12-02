@@ -38,6 +38,23 @@ describe('maskText', () => {
     expect(result.maskedText).toContain('I will');
   });
 
+  it('does not mask sentence-initial imperative verbs (3.3)', () => {
+    // "Read/Write/Ask" at sentence start must survive un-masked.
+    expect(maskText('Read about the results and note them').maskedText).toContain('Read');
+    expect(maskText('Write to the tutor before Friday').maskedText).toContain('Write');
+    expect(maskText('Ask if the deadline can move').maskedText).toContain('Ask');
+    expect(maskText('Email Sarah about the draft. Write to her again Friday').maskedText).toContain(
+      'Write to her',
+    );
+  });
+
+  it('still masks real person names mid-sentence', () => {
+    const result = maskText('Email Sarah about the draft before noon');
+    expect(result.maskedText).not.toContain('Sarah');
+    const person = result.entries.find((e) => e.category === 'person');
+    expect(person?.original).toBe('Sarah');
+  });
+
   it('keeps brand/app names like Zoom and Notion unmasked', () => {
     const result = maskText('Join the Zoom call and update the Notion page');
     expect(result.maskedText).toContain('Zoom');

@@ -40,7 +40,8 @@ export interface SessionRow {
   hourOfDay: number;
   /** Energy level chosen at check-in. */
   energy: EnergyLevel;
-  /** Masked task text as the user typed it (masking is only for LLM egress). */
+  /** Raw task text as the user typed it. Stored locally in IndexedDB only;
+   *  masking happens solely on the LLM egress path, never in storage. */
   taskText: string;
   /** Index of the step this session targeted (0-based). */
   stepIndex: number;

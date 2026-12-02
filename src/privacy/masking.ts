@@ -161,15 +161,20 @@ export function maskText(text: string): MaskResult {
     });
   }
 
-  // 4) Person names: capitalized tokens not at sentence start and not in the
-  //    allowlist. Very conservative: only mask when followed by a lowercase
-  //    verb or possessive, which is the strongest "person" signal in English
-  //    task text ("tell Sarah about...", "ask Dr Lee to...").
+  // 4) Person names: capitalized tokens NOT at sentence start and not in the
+  //    allowlist, followed by a lowercase verb or preposition — the strongest
+  //    "person" signal in English task text ("tell Sarah about...", "ask
+  //    Dr Lee to..."). Sentence-initial words ("Read about...", "Write
+  //    to...") are skipped, so imperative task phrasing stays intact.
   const personRe = /\b([A-Z][a-z]{2,})\b(?=\s+(?:to|that|about|if|when|for|and\s+[a-z]+|is|was|has|will))/g;
-  masked = masked.replace(personRe, (match) => {
+  // Note: the regex has one capture group, so the callback signature is
+  // (match, capturedGroup, offset, string).
+  masked = masked.replace(personRe, (match, _group: string, offset: number) => {
     if (NON_NAME_CAPITALIZED.has(match)) return match;
-    // Skip sentence starts (a capitalized word right after ".", "!", "?" or
-    // start of string is a sentence-initial word, not a name).
+    // Sentence-start skip: a capitalized word at position 0 or right after
+    // sentence-ending punctuation + whitespace is a verb/subject, not a name.
+    const before = masked.slice(Math.max(0, offset - 3), offset);
+    if (offset === 0 || /[.!?]\s*$/.test(before)) return match;
     return addEntry('person', match);
   });
 
