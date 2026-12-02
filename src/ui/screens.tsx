@@ -281,8 +281,12 @@ export function useAnchorFlow(
   /** Draft of the task the user is typing (lifted so the inspector can show it). */
   const [taskDraft, setTaskDraft] = useState('');
   const stallStartRef = useRef<number | null>(null);
-  /** Partial session row written when "I'm Stuck" fires; updated at outcome. */
+  /** Id of the partial session row written when "I'm Stuck" fires; updated at outcome. */
   const stalledRowRef = useRef<SessionRow | null>(null);
+  /** Original (pre-rescue) estimate for the current step. The rescue shrinks
+   *  the displayed step to 2 minutes, but the ROW must keep the original
+   *  estimate or the time multiplier learns from rescue durations. */
+  const originalEstimateRef = useRef<number | null>(null);
   /** Stall seconds accumulated in refs so callbacks never read stale state. */
   const stallSecondsRef = useRef(0);
   const stallReasonsRef = useRef<StallReason[]>([]);
@@ -324,6 +328,9 @@ export function useAnchorFlow(
 
   const startStep = useCallback(
     (stepIndex: number) => {
+      // A fresh step has no rescue in flight; clear any stale original
+      // estimate from a previous step of the same task.
+      originalEstimateRef.current = null;
       setScreen((prev) => {
         if (prev.name !== 'steps') return prev;
         const step = prev.steps[stepIndex];
@@ -360,9 +367,17 @@ export function useAnchorFlow(
       setScreen((prev) => {
         if (prev.name !== 'timer') return prev;
 
-        // 1.6b: shrink the current step to a 2-minute micro-action for the
-        // TIMER, but keep the ORIGINAL estimatedMinutes in the row so the
-        // time multiplier never learns from rescue durations.
+        // Capture the ORIGINAL estimate before the rescue mutation so
+        // logOutcome can write it into the row. The rescue changes the
+        // step's estimatedMinutes to <= 2 for display/timer purposes only.
+        const curBefore = prev.steps[prev.stepIndex];
+        if (curBefore && originalEstimateRef.current === null) {
+          originalEstimateRef.current = curBefore.estimatedMinutes;
+        }
+
+        // Shrink the current step to a 2-minute micro-action for the TIMER
+        // and the display. The row's estimate comes from
+        // originalEstimateRef, never from this mutated value.
         const steps = [...prev.steps];
         const cur = steps[prev.stepIndex];
         if (cur) {
@@ -381,7 +396,9 @@ export function useAnchorFlow(
           taskText: prev.taskText,
           stepIndex: prev.stepIndex,
           stepText: steps[prev.stepIndex]?.text ?? '',
-          estimatedMinutes: prev.steps[prev.stepIndex]?.estimatedMinutes ?? 5,
+          // Row keeps the ORIGINAL estimate; the rescue duration lives in
+          // stallSeconds/wasRescued, not in estimatedMinutes.
+          estimatedMinutes: originalEstimateRef.current ?? prev.steps[prev.stepIndex]?.estimatedMinutes ?? 5,
           endTimestamp: now + RESCUE_SECONDS * 1000,
           stallSeconds: Math.round((now - stallStartRef.current!) / 1000),
           stallReasons: [...stallReasonsRef.current],
@@ -434,7 +451,9 @@ export function useAnchorFlow(
         taskText: screen.taskText,
         stepIndex: screen.stepIndex,
         stepText: screen.steps[screen.stepIndex]?.text ?? '',
-        estimatedMinutes: screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5,
+        // Rescued rows: write the ORIGINAL estimate, not the mutated 2-minute
+        // value, so the multiplier never learns from rescue durations.
+        estimatedMinutes: originalEstimateRef.current ?? screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5,
         endTimestamp: screen.endTimestamp,
         actualMinutes: Math.max(1, Math.round((finishedAt - screen.startedAt) / 60_000)),
         outcome,
@@ -454,6 +473,7 @@ export function useAnchorFlow(
       stallSecondsRef.current = 0;
       stallReasonsRef.current = [];
       stalledRowRef.current = null;
+      originalEstimateRef.current = null;
       setRescueUsed(false);
 
       // 1.9: after a done/partly-done step, advance to the next step of the
@@ -482,6 +502,7 @@ export function useAnchorFlow(
     stallSecondsRef.current = 0;
     stallReasonsRef.current = [];
     stalledRowRef.current = null;
+    originalEstimateRef.current = null;
     setRescueUsed(false);
     setStreaming(false);
     setTaskDraft('');
