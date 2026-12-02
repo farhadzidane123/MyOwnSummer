@@ -1,13 +1,13 @@
 import { useCallback, useState } from 'react';
 import type { JSX } from 'react';
 import { useAnchorStore, type DemoState } from './store';
-import { useAnchorFlow } from './ui/screens';
 import {
   CheckinScreen,
   OutcomeScreen,
   StepsScreen,
   TaskScreen,
   TimerScreen,
+  useAnchorFlow,
 } from './ui/screens';
 import {
   AdaptedPill,
@@ -19,9 +19,9 @@ import { inspectPayload } from './llm/breakdown';
 import type { OutboundPayload } from './privacy/masking';
 
 export default function App(): JSX.Element {
-  const { profile, demoState, setDemo, addRow } = useAnchorStore();
+  const { profile, demoState, setDemo, addRow, updateRow } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
-  const flow = useAnchorFlow(profile, addRow);
+  const flow = useAnchorFlow(profile, addRow, updateRow);
 
   const toggleDemo = useCallback(() => {
     const next: DemoState = demoState === 'day14' ? 'off' : 'day14';
@@ -29,11 +29,11 @@ export default function App(): JSX.Element {
   }, [demoState, setDemo]);
 
   const openInspector = useCallback(() => {
-    // Show what WOULD leave the device for the task being worked on.
+    // 3.2: show the REAL task text (draft or active task), not a placeholder.
     const taskText =
       flow.screen.name === 'steps' || flow.screen.name === 'timer' || flow.screen.name === 'outcome'
         ? flow.screen.taskText
-        : 'your next task';
+        : flow.taskDraft.trim() || 'your next task';
     setInspecting(
       inspectPayload({
         taskText,
@@ -43,24 +43,38 @@ export default function App(): JSX.Element {
     );
   }, [flow, profile]);
 
+  // 2.3: the pill renders next to the first step (the actual adapted
+  // breakdown), not as a permanent global banner.
+  const showPill =
+    (flow.screen.name === 'steps' || flow.screen.name === 'timer') &&
+    profile.adaptations.length > 0;
+
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col">
       <Header demoState={demoState} onToggleDemo={toggleDemo} onInspect={openInspector} />
-      <AdaptedPill profile={profile} />
       <main className="flex-1">
         {flow.screen.name === 'checkin' && <CheckinScreen onPick={flow.pickEnergy} />}
         {flow.screen.name === 'task' && (
-          <TaskScreen energy={flow.energy} profile={profile} onSubmit={flow.submitTask} streaming={flow.streaming} />
+          <TaskScreen
+            energy={flow.energy}
+            onSubmit={flow.submitTask}
+            streaming={flow.streaming}
+            draft={flow.taskDraft}
+            onDraftChange={flow.setTaskDraft}
+          />
         )}
         {flow.screen.name === 'steps' && (
-          <StepsScreen screen={flow.screen} onStart={flow.startStep} />
+          <>
+            {showPill && <AdaptedPill profile={profile} />}
+            <StepsScreen screen={flow.screen} profile={profile} onStart={flow.startStep} />
+          </>
         )}
         {flow.screen.name === 'timer' && (
           <TimerScreen
             screen={flow.screen}
             onStuck={flow.stuck}
-            stallSeconds={flow.stallSeconds}
-            stallReasons={flow.stallReasons}
+            stallSeconds={flow.screen.stallSeconds}
+            stallReasons={flow.screen.stallReasons}
             onFinish={flow.finishStep}
           />
         )}

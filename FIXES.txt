@@ -1,0 +1,114 @@
+ANCHOR — REFINED FIX INSTRUCTIONS
+All claims below were verified against the codebase on 2026-12-02. File:line references are included. Work through the phases in order; within a phase, items are roughly priority-ordered.
+
+=====================================================================
+PHASE 1 — BLOCKING BUGS (app is non-functional without these)
+=====================================================================
+
+1.1 Move the API route (functions/breakdown.ts:18)
+- Move functions/breakdown.ts -> functions/api/breakdown.ts so Cloudflare Pages serves it at /api/breakdown (which is what src/llm/breakdown.ts:201 calls).
+- Remove the Netlify-style `export const config = { path: '/api/breakdown' }` — Cloudflare routes by file path.
+- Add a Vite dev proxy for /api -> the functions target (or document/run `wrangler pages dev`) so `npm run dev` works today.
+
+1.2 Fix SSE parsing (src/llm/breakdown.ts:209-231) — WORSE THAN REPORTED
+- Currently the raw SSE buffer (`data: {...}` lines) is fed straight into partialJson(), and partialJson returns [] unless the buffer starts with `[` (src/llm/breakdown.ts:248). Result: the LLM path can NEVER parse; it always falls back to canned steps.
+- Fix: split incoming text on newlines, strip the `data:` prefix, extract choices[0].delta.content, append to a text buffer, and run partialJson on the accumulated TEXT (not the SSE lines).
+
+1.3 Fix the abort timeout (src/llm/breakdown.ts:197, 229, 235)
+- FIRST_TOKEN_TIMEOUT_MS = 2500 is only cleared at stream end / catch, so any response streaming longer than 2.5s is killed. Clear the timer on the FIRST token.
+- Related dead-code bug: `const signal = input.signal ?? controller.signal` (line 198) means when a caller passes its own signal, the timeout aborts a controller nobody listens to and the timeout silently stops working. Combine signals (e.g. AbortSignal.any) or restructure so the timer always aborts the actual fetch.
+
+1.4 Wire onStep in submitTask (src/ui/screens.tsx:246-254)
+- streamBreakdown is called without onStep; the UI shows static "Breaking it down…" (screens.tsx:81) until everything lands. Pass onStep, show each step as it arrives, keep appending.
+
+1.5 Fix session timing (src/ui/screens.tsx:300, 317-322; src/profile/behavioralProfile.ts:115)
+- startedAt is set in finishStep, so actualMinutes is always ~0 -> clamped to 1 and the multiplier learns backwards. Record startedAt in startStep; compute actualMinutes in finishStep.
+
+1.6 Fix stall tracking (three separate bugs, all in src/ui/screens.tsx)
+- (a) finishStep closes over the stale stallSeconds state set moments earlier (lines 293-302) — logs 0. Use a local variable.
+- (b) The stall rescue overwrites estimatedMinutes: 2 (line 283) and that corrupted value gets logged/learned. Preserve the ORIGINAL estimate (rescue duration can be a separate field if needed).
+- (c) "I'm Stuck" (lines 269-291) only mutates React state — no row is written, and putSession (src/db/schema.ts:144) is never called anywhere. On stuck: write a partial session row immediately; update it via putSession when the outcome is logged.
+
+1.7 Fix hardcoded outcome (src/ui/screens.tsx:216)
+- Obstacle buttons hardcode `onLog('done', ob)` — tapping an obstacle after "Skipped it" logs done. Make obstacle selection a toggle and submit it together with the outcome tap.
+
+1.8 Fix inverted computeStallThreshold (src/profile/behavioralProfile.ts:151)
+- Change to stallRate(right) - stallRate(left). NOTE (correction to the original review): a rising-edge test DOES exist (tests/behavioralProfile.test.ts:74-94) but only asserts `<= 2` — strengthen it to assert an exact value so the inversion can't regress.
+
+1.9 Let the user reach later steps (src/ui/screens.tsx:334)
+- logOutcome always does setScreen({name:'checkin'}) regardless of outcome, so stepIndex is permanently 0. After outcome 'done' on step i, advance to step i+1 of the same task.
+
+1.10 ENFORCE stallThreshold in the UI (bug the original review MISSED)
+- computeStallThreshold computes "max steps shown at once" (behavioralProfile.ts:130-131) and the pill claims "Showing at most N steps at once" (line 274), but StepsScreen (screens.tsx:88-119) renders only step 0 and nothing slices the list. Actually slice the visible step list per the threshold. (Depends on 1.9 landing first.)
+
+=====================================================================
+PHASE 2 — ADAPTATION BEHAVIOUR
+=====================================================================
+
+2.1 Make fallbackSteps profile-aware (src/llm/breakdown.ts:140-144)
+- Currently a pure regex/shape lookup taking only taskText — an API failure removes ALL visible adaptation. Pass the profile in: cap step count at stallThreshold; shrink step 1 to 2 minutes when the top blocker is too_big.
+
+2.2 Show the padded estimate (src/ui/screens.tsx:100)
+- Steps screen shows raw estimatedMinutes. Show the adapted value, e.g. "5 min -> 7 min, 1.45x".
+- Resolve the inconsistency: startStep uses Math.max(1, multiplier) (screens.tsx:262) so the timer can never tighten, yet copy says "Timer tightened" (behavioralProfile.ts:267). Decide: either let the multiplier go below 1 (and keep the copy) or clamp >= 1 (and remove the copy). Default: allow tightening, keep the floor at a sane minimum.
+
+2.3 Fix the "Adapted for you" pill (src/App.tsx:49)
+- Rendered globally in the header, not tied to the actual breakdown. Tie it to the real adapted breakdown and show it next to the first step.
+- Humanize too_big in user-facing copy (currently leaks via adaptations, behavioralProfile.ts:286). IMPORTANT: tests/behavioralProfile.test.ts:209 asserts the raw too_big string — update that test.
+
+2.4 Add a seed test
+- tests/behavioralProfile.test.ts builds rows by hand and never uses generateDemoHistory (only imported in src/store.ts:18). Add a test: generateDemoHistory() -> computeBehavioralProfile -> assert multiplier > 1.2, dominant blocker is too_big, and >= 3 adaptations.
+
+=====================================================================
+PHASE 3 — PRIVACY LAYER
+=====================================================================
+
+3.1 One payload path (src/llm/breakdown.ts:194, 204)
+- buildOutboundPayload is built then discarded (`void payload;`) while the fetch sends a separately constructed {system, user} — violating the single-path rule in masking.ts:199. Build the payload ONCE, send that object, and feed the same object to the inspector (including the system prompt).
+
+3.2 Inspector shows real task text (src/App.tsx:29-32)
+- The inspector shows placeholder "your next task" because the draft is local TaskScreen state. Lift the task draft up (store or parent) so the inspector displays what will actually be sent.
+
+3.3 Stop masking sentence-initial verbs (src/privacy/masking.ts:168)
+- The person regex masks any capitalized token followed by to|that|about|if|...; the "skip sentence starts" comment (lines 171-172) is never implemented, so "Read about…", "Ask if…", "Write to…" become [P1]. Implement the sentence-start skip and add tests for those cases.
+
+3.4 Fix the schema doc comment (src/db/schema.ts:44)
+- Says "Masked task text" but raw text is stored (screens.tsx:312) and the parenthetical contradicts it. Reword to state raw storage explicitly.
+
+=====================================================================
+PHASE 4 — DEPLOY AND HARDENING (the security item is the priority)
+=====================================================================
+
+4.1 Protect the proxy (functions/breakdown.ts:36-38)
+- Currently only `typeof` validation: no length cap, no origin check, and the CLIENT supplies the system prompt. Anyone with the URL can burn the API key and inject arbitrary prompts.
+- Add: request length cap; Origin/Referer allowlist check against the deployed Pages domain; build the system prompt SERVER-SIDE (client sends only the task text).
+
+4.2 Missing config
+- Add wrangler.toml, .env.example, @cloudflare/workers-types, and include functions/ in tsconfig (tsconfig.json:23-24 currently omits it).
+- Pin Node >= 22.12: add .nvmrc and set NODE_VERSION for Pages (vitest ^5.1.2 requires it).
+
+4.3 Fix service-worker caching (public/sw.js:3, 26-38)
+- CACHE = 'anchor-v1' with cache-first for ALL GETs including navigation; index.html isn't hashed, so phones keep stale builds after redeploy. Switch navigation requests to network-first (fall back to cache offline), or defer SW registration until code freeze.
+
+4.4 Small cleanups
+- src/store.ts:47-53: duplicate identical if/else branches in refresh — collapse.
+- src/store.ts:7-16: use `import type` for SessionRow and AnchorDB.
+- src/demo/seed.ts:10-11: remove unused HOUR and DAY.
+- Minor (optional): schema.ts:39-40 says hourOfDay is denormalized for fast bucketing, but computeBestTimeOfDay (behavioralProfile.ts:200) recomputes hourOf(r.startedAt). Either use the column or drop it.
+
+=====================================================================
+PHASE 5 — GATE AND STRETCH
+=====================================================================
+
+- Day 4 gate (Fri 4 Dec): on a REAL PHONE, verify core loop, stall rescue, and a Day 1 vs Day 14 profile comparison — including after switching apps mid-timer (this is exactly where 1.5/1.6 would have failed).
+- If the gate passes: build the clinician PDF export (energy vs completion, estimate accuracy, top stall triggers). If not: cut it.
+
+=====================================================================
+SUGGESTED COMMIT SEQUENCE
+=====================================================================
+1. Phase 1.1 + 1.2 (route + SSE) — makes the LLM path actually work for the first time.
+2. Phase 3.1 + 4.1 — single payload path + proxy hardening (cost/security).
+3. Phase 1.3-1.10 — timing, stall, navigation.
+4. Phase 2 — adaptation behaviour visible to the user.
+5. Phase 3.2-3.4, 4.2-4.4 — privacy polish and deploy config.
+6. Phase 5 — manual phone testing.

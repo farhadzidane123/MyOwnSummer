@@ -85,6 +85,8 @@ export function buildBreakdownPrompt(input: {
 
 // ---------------------------------------------------------------------------
 // Fallback templates (Rule 8: never block the loop)
+// Profile-aware: an API failure must not remove all visible adaptation, so
+// the profile still caps step count and sizes the first step.
 // ---------------------------------------------------------------------------
 
 const TASK_SHAPES: Array<{ test: RegExp; steps: Array<[string, number]> }> = [
@@ -137,9 +139,22 @@ const GENERIC_STEPS: Array<[string, number]> = [
   ['Check: is the next part obvious? If not, shrink it', 2],
 ];
 
-export function fallbackSteps(taskText: string): GeneratedStep[] {
+export function fallbackSteps(taskText: string, profile?: BehavioralProfile): GeneratedStep[] {
   const shape = TASK_SHAPES.find((s) => s.test.test(taskText));
-  const base = shape ? shape.steps : GENERIC_STEPS;
+  let base: Array<[string, number]> = shape ? [...shape.steps] : [...GENERIC_STEPS];
+
+  if (profile) {
+    // Cap the number of steps shown at the learned stall threshold.
+    const cap = Math.max(1, Math.min(profile.stallThreshold, 6));
+    if (base.length > cap) base = base.slice(0, cap);
+    // Shrink step 1 to a 2-minute micro-action when "too big" blocks
+    // low-energy sessions.
+    if (profile.topLowEnergyBlocker === 'too_big' && base.length > 0) {
+      const first = base[0]!;
+      base[0] = [first[0], 2];
+    }
+  }
+
   return base.map(([text, estimatedMinutes]) => ({ text, estimatedMinutes }));
 }
 
@@ -167,8 +182,9 @@ function parseSteps(json: string): GeneratedStep[] {
 
 /**
  * Stream a breakdown from /api/breakdown (stateless edge proxy).
- * - Sends the masked prompt; restores placeholders on return.
- * - Times out to fallback templates if the first token is slow.
+ * - Sends the masked payload through one code path (rule 7).
+ * - Times out to fallback templates if the first token is slow; the timer is
+ *   cleared on the first token so long streams are never killed.
  * - Falls back on any error. The loop never blocks.
  */
 export async function streamBreakdown(input: {
@@ -178,9 +194,10 @@ export async function streamBreakdown(input: {
   onStep?: (step: GeneratedStep, index: number) => void;
   signal?: AbortSignal;
 }): Promise<BreakdownResult> {
-  const { system, user, maskEntries } = buildBreakdownPrompt(input);
+  const { entries: maskEntries } = maskText(input.taskText);
 
-  // Privacy rule: the exact outbound payload is built through one code path.
+  // Privacy rule: the exact outbound payload is built once, sent as-is, and
+  // reused by the inspector — one code path, no drift.
   const payload = buildOutboundPayload({
     taskText: input.taskText,
     energyLevel: input.energy,
@@ -191,33 +208,54 @@ export async function streamBreakdown(input: {
       bestTimeOfDay: input.profile.bestTimeOfDay,
     },
   });
-  void payload; // the network layer sends this object; the inspector renders it
 
+  // Combine caller signal + timeout into the controller that drives fetch.
   const controller = new AbortController();
+  const onCallerAbort = () => controller.abort();
+  input.signal?.addEventListener('abort', onCallerAbort);
   const timer = setTimeout(() => controller.abort(), FIRST_TOKEN_TIMEOUT_MS);
-  const signal = input.signal ?? controller.signal;
+  let firstTokenSeen = false;
+  const clearFirstTokenTimer = () => {
+    if (!firstTokenSeen) {
+      firstTokenSeen = true;
+      clearTimeout(timer);
+    }
+  };
 
   try {
     const res = await fetch('/api/breakdown', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ system, user }),
-      signal,
+      body: JSON.stringify(payload.body),
+      signal: controller.signal,
     });
     if (!res.ok || !res.body) throw new Error(`breakdown route ${res.status}`);
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '';
+    let sseBuffer = ''; // raw SSE chunks (may split lines across reads)
+    let text = ''; // accumulated model text (delta contents only)
     let reported = 0;
 
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      sseBuffer += decoder.decode(value, { stream: true });
+
+      // SSE frames are newline-delimited `data: {...}` lines. The last line
+      // may be incomplete (no trailing \n yet), so keep it buffered.
+      const lines = sseBuffer.split('\n');
+      sseBuffer = lines.pop() ?? '';
+      for (const line of lines) {
+        const delta = extractDelta(line);
+        if (delta !== null) {
+          clearFirstTokenTimer();
+          text += delta;
+        }
+      }
 
       // Incremental reveal: emit each step as its closing brace arrives.
-      const steps = parseSteps(partialJson(buffer));
+      const steps = parseSteps(partialJson(text));
       while (reported < steps.length) {
         const step = steps[reported];
         if (step) {
@@ -226,25 +264,55 @@ export async function streamBreakdown(input: {
         }
       }
     }
+    // Flush any trailing SSE line without a newline terminator.
+    const trailing = extractDelta(sseBuffer);
+    if (trailing !== null) {
+      clearFirstTokenTimer();
+      text += trailing;
+    }
     clearTimeout(timer);
 
-    const steps = parseSteps(buffer);
+    const steps = parseSteps(text);
     if (steps.length === 0) throw new Error('unparseable model output');
     return { steps: steps.map((s) => restoreStep(s, maskEntries)), source: 'llm' };
   } catch (err) {
     clearTimeout(timer);
-    const steps = fallbackSteps(input.taskText);
+    input.signal?.removeEventListener('abort', onCallerAbort);
+    const steps = fallbackSteps(input.taskText, input.profile);
     return {
       steps,
       source: 'fallback',
       fallbackReason: err instanceof Error ? err.message : 'unknown error',
     };
+  } finally {
+    input.signal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+/**
+ * Extract the content delta from one SSE line, or null for keep-alives,
+ * [DONE], comments, and non-data lines.
+ */
+function extractDelta(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('data:')) return null;
+  const data = trimmed.slice('data:'.length).trim();
+  if (data === '' || data === '[DONE]') return null;
+  try {
+    const parsed = JSON.parse(data) as {
+      choices?: Array<{ delta?: { content?: string }; text?: string }>;
+    };
+    const choice = parsed.choices?.[0];
+    const content = choice?.delta?.content ?? choice?.text;
+    return typeof content === 'string' ? content : null;
+  } catch {
+    return null;
   }
 }
 
 /** Close unterminated JSON objects so partial arrays still parse. */
-function partialJson(buffer: string): string {
-  const s = buffer.replace(/```(?:json)?/g, '').trim();
+function partialJson(text: string): string {
+  const s = text.replace(/```(?:json)?/g, '').trim();
   if (!s.startsWith('[')) return s;
   // Drop a trailing incomplete object (no closing brace yet).
   const lastComplete = s.lastIndexOf('}');

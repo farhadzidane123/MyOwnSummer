@@ -124,8 +124,8 @@ export function computeTimeEstimationMultiplier(rows: SessionRow[]): number {
 
 /**
  * Step index where stalls begin rising. We split rows at each candidate step
- * index k and find the k whose left side has a clearly lower stall rate than
- * its right side (max drop). Fallback heuristics: overall stall rate.
+ * index k and find the k whose right side has a clearly HIGHER stall rate
+ * than its left side (max rise). Fallback heuristics: overall stall rate.
  *
  * Used as the *maximum steps shown at once* so the UI never front-loads more
  * steps than the user historically survives before stalling.
@@ -143,18 +143,19 @@ export function computeStallThreshold(rows: SessionRow[]): number {
     rs.length === 0 ? 0 : rs.filter((r) => (r.stallSeconds ?? 0) > 0 || (r.stallReasons?.length ?? 0) > 0).length / rs.length;
 
   let bestK = DEFAULT_THRESHOLD;
-  let bestDrop = 0;
+  let bestRise = 0;
   for (let k = 1; k <= 6; k++) {
     const left = rows.filter((r) => r.stepIndex < k);
     const right = rows.filter((r) => r.stepIndex >= k);
     if (left.length < 2 || right.length < 2) continue;
-    const drop = stallRate(left) - stallRate(right);
-    if (drop > bestDrop) {
-      bestDrop = drop;
+    // Rising edge: stall rate(right) - stall rate(left) must be positive.
+    const rise = stallRate(right) - stallRate(left);
+    if (rise > bestRise) {
+      bestRise = rise;
       bestK = k;
     }
   }
-  if (bestDrop === 0) {
+  if (bestRise === 0) {
     // No clear rising edge: if overall stall rate is high, be conservative.
     return stallRate(rows) > 0.4 ? 2 : DEFAULT_THRESHOLD;
   }

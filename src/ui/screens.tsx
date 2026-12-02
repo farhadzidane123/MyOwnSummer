@@ -9,8 +9,8 @@ export type Screen =
   | { name: 'checkin' }
   | { name: 'task' }
   | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback' }
-  | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; source: 'llm' | 'fallback' }
-  | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] };
+  | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
+  | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] };
 
 const RESCUE_SECONDS = 120; // the 2-minute micro-action
 
@@ -43,16 +43,17 @@ export function CheckinScreen({ onPick }: { onPick: (e: EnergyLevel) => void }):
 
 export function TaskScreen({
   energy,
-  profile,
   onSubmit,
   streaming,
+  draft,
+  onDraftChange,
 }: {
   energy: EnergyLevel;
-  profile: BehavioralProfile;
   onSubmit: (taskText: string) => void;
   streaming: boolean;
+  draft: string;
+  onDraftChange: (v: string) => void;
 }): JSX.Element {
-  const [value, setValue] = useState('');
   return (
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">What's the one task?</h1>
@@ -63,19 +64,19 @@ export function TaskScreen({
         className="mt-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (value.trim()) onSubmit(value.trim());
+          if (draft.trim()) onSubmit(draft.trim());
         }}
       >
         <input
           autoFocus
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
+          value={draft}
+          onChange={(e) => onDraftChange(e.target.value)}
           placeholder="e.g. do my assignment"
           className="w-full rounded-2xl bg-stone-800 px-4 py-4 text-lg outline-none placeholder:text-stone-600 focus:ring-2 focus:ring-stone-500"
         />
         <button
           type="submit"
-          disabled={streaming || !value.trim()}
+          disabled={streaming || !draft.trim()}
           className="mt-4 w-full rounded-2xl bg-stone-100 px-5 py-4 text-lg font-semibold text-stone-900 disabled:opacity-40"
         >
           {streaming ? 'Breaking it down…' : 'Break it down'}
@@ -87,29 +88,61 @@ export function TaskScreen({
 
 export function StepsScreen({
   screen,
+  profile,
+  onAdaptedPill,
   onStart,
 }: {
   screen: Extract<Screen, { name: 'steps' }>;
+  profile: BehavioralProfile;
+  onAdaptedPill?: boolean;
   onStart: (stepIndex: number) => void;
 }): JSX.Element {
   const first = screen.steps[0];
+  // 1.10: enforce the learned stall threshold — never show more steps at
+  // once than the user historically survives before stalling.
+  const visibleSteps = screen.steps.slice(0, Math.max(1, Math.min(profile.stallThreshold, 6)));
+  const rawMinutes = first?.estimatedMinutes;
+  // 2.2: show the adapted estimate, e.g. "5 min -> 7 min, 1.45x".
+  const paddedMinutes =
+    rawMinutes !== undefined
+      ? Math.max(0.5, rawMinutes * profile.timeEstimationMultiplier)
+      : undefined;
   return (
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">Here's your first step</h1>
       <p className="mt-1 text-sm text-stone-400">
-        {first ? `${first.estimatedMinutes} min · one thing at a time` : '…'}
+        {first
+          ? rawMinutes !== undefined && Math.round(paddedMinutes!) !== rawMinutes
+            ? `${rawMinutes} min → ${Math.round(paddedMinutes!)} min · ${profile.timeEstimationMultiplier}x from your history`
+            : `${rawMinutes} min · one thing at a time`
+          : '…'}
       </p>
-      {first && (
-        <button
-          type="button"
-          onClick={() => onStart(0)}
-          className="mt-6 w-full rounded-2xl bg-stone-100 px-5 py-5 text-left text-lg font-semibold text-stone-900"
-        >
-          {first.text}
-          <div className="text-sm font-normal text-stone-500">Tap to start the timer</div>
-        </button>
+      {visibleSteps.length === 0 && (
+        <p className="mt-6 animate-pulse text-stone-400">Streaming your steps…</p>
       )}
-      {screen.source === 'fallback' && (
+      {visibleSteps.map((step, i) => (
+        <button
+          key={`${i}-${step.text}`}
+          type="button"
+          onClick={() => onStart(i)}
+          className={`mt-4 w-full rounded-2xl px-5 py-5 text-left text-lg font-semibold ${
+            i === 0
+              ? 'bg-stone-100 text-stone-900'
+              : 'bg-stone-800 text-stone-100 font-medium opacity-80'
+          }`}
+        >
+          {step.text}
+          <div className="text-sm font-normal text-stone-500">
+            {i === 0 ? 'Tap to start the timer' : `Step ${i + 1} · ${step.estimatedMinutes} min`}
+          </div>
+        </button>
+      ))}
+      {visibleSteps.length > 0 && screen.steps.length > visibleSteps.length && (
+        <p className="mt-3 text-xs text-stone-500">
+          +{screen.steps.length - visibleSteps.length} more steps after these — shown one at a time.
+        </p>
+      )}
+      {screen.source === 'fallback' && visibleSteps.length > 0 && (
         <p className="mt-3 text-xs text-amber-400">
           Offline steps used — the AI breakdown was unavailable.
         </p>
@@ -190,6 +223,9 @@ export function OutcomeScreen({
   screen: Extract<Screen, { name: 'outcome' }>;
   onLog: (outcome: Outcome, obstacle?: Obstacle) => void;
 }): JSX.Element {
+  // 1.7: obstacle is a toggle chosen BEFORE the outcome tap, and travels
+  // with whichever outcome the user picks (never a hardcoded 'done').
+  const [obstacle, setObstacle] = useState<Obstacle | null>(null);
   return (
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">How did the step go?</h1>
@@ -199,7 +235,7 @@ export function OutcomeScreen({
           <button
             key={o}
             type="button"
-            onClick={() => onLog(o)}
+            onClick={() => onLog(o, obstacle ?? undefined)}
             className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-lg font-medium active:bg-stone-700"
           >
             {o === 'done' ? 'Done' : o === 'partly_done' ? 'Partly done' : 'Skipped it'}
@@ -213,8 +249,12 @@ export function OutcomeScreen({
             <button
               key={ob}
               type="button"
-              onClick={() => onLog('done', ob)}
-              className="rounded-xl bg-stone-800/60 px-3 py-2 text-sm text-stone-300"
+              onClick={() => setObstacle((cur) => (cur === ob ? null : ob))}
+              className={`rounded-xl px-3 py-2 text-sm ${
+                obstacle === ob
+                  ? 'bg-amber-600 text-stone-50'
+                  : 'bg-stone-800/60 text-stone-300'
+              }`}
             >
               {ob.replace('_', ' ')}
             </button>
@@ -229,14 +269,23 @@ export function OutcomeScreen({
 // Flow controller wiring the screens to the store
 // ---------------------------------------------------------------------------
 
-export function useAnchorFlow(profile: BehavioralProfile, addRow: (r: SessionRow) => Promise<void>) {
+export function useAnchorFlow(
+  profile: BehavioralProfile,
+  addRow: (r: SessionRow) => Promise<SessionRow>,
+  updateRow: (r: SessionRow) => Promise<void>,
+) {
   const [screen, setScreen] = useState<Screen>({ name: 'checkin' });
   const [energy, setEnergy] = useState<EnergyLevel>('medium');
   const [streaming, setStreaming] = useState(false);
-  const [stallSeconds, setStallSeconds] = useState(0);
-  const [stallReasons, setStallReasons] = useState<StallReason[]>([]);
   const [rescueUsed, setRescueUsed] = useState(false);
+  /** Draft of the task the user is typing (lifted so the inspector can show it). */
+  const [taskDraft, setTaskDraft] = useState('');
   const stallStartRef = useRef<number | null>(null);
+  /** Partial session row written when "I'm Stuck" fires; updated at outcome. */
+  const stalledRowRef = useRef<SessionRow | null>(null);
+  /** Stall seconds accumulated in refs so callbacks never read stale state. */
+  const stallSecondsRef = useRef(0);
+  const stallReasonsRef = useRef<StallReason[]>([]);
 
   const pickEnergy = useCallback((e: EnergyLevel) => {
     setEnergy(e);
@@ -246,102 +295,192 @@ export function useAnchorFlow(profile: BehavioralProfile, addRow: (r: SessionRow
   const submitTask = useCallback(
     async (taskText: string) => {
       setStreaming(true);
-      const result = await streamBreakdown({ taskText, energy, profile });
+      // 1.4: enter the steps screen immediately; steps stream in one by one.
+      setScreen({ name: 'steps', taskText, steps: [], source: 'llm' });
+      let sawAnyStep = false;
+      const result = await streamBreakdown({
+        taskText,
+        energy,
+        profile,
+        onStep: (step) => {
+          sawAnyStep = true;
+          setScreen((prev) => {
+            if (prev.name !== 'steps' || prev.taskText !== taskText) return prev;
+            return { ...prev, steps: [...prev.steps, step] };
+          });
+        },
+      });
       setStreaming(false);
-      setScreen({ name: 'steps', taskText, steps: result.steps, source: result.source });
+      // Fallback steps arrive all at once; LLM steps already streamed in.
+      if (!sawAnyStep || result.source === 'fallback') {
+        setScreen((prev) => {
+          if (prev.name !== 'steps' || prev.taskText !== taskText) return prev;
+          return { ...prev, steps: result.steps, source: result.source };
+        });
+      }
     },
     [energy, profile],
   );
 
   const startStep = useCallback(
     (stepIndex: number) => {
-      const steps = (screen as Extract<Screen, { name: 'steps' }>).steps;
-      const taskText = (screen as Extract<Screen, { name: 'steps' }>).taskText;
-      const source = (screen as Extract<Screen, { name: 'steps' }>).source;
-      const step = steps[stepIndex];
-      const estimated = step ? step.estimatedMinutes * Math.max(1, profile.timeEstimationMultiplier) : 5;
-      const endTimestamp = Date.now() + estimated * 60_000;
-      setScreen({ name: 'timer', taskText, steps, stepIndex, endTimestamp, source });
+      setScreen((prev) => {
+        if (prev.name !== 'steps') return prev;
+        const step = prev.steps[stepIndex];
+        // 1.5: session timing starts here, not at outcome time.
+        const startedAt = Date.now();
+        // 2.2: multiplier may tighten (<1) or pad (>1); 0.5x floor.
+        const estimated = step
+          ? Math.max(0.5, step.estimatedMinutes * profile.timeEstimationMultiplier)
+          : 5;
+        const endTimestamp = startedAt + estimated * 60_000;
+        return {
+          ...prev,
+          name: 'timer',
+          stepIndex,
+          endTimestamp,
+          startedAt,
+          timerEstimatedMinutes: Math.round(estimated),
+          stallSeconds: 0,
+          stallReasons: [],
+        };
+      });
     },
-    [screen, profile.timeEstimationMultiplier],
+    [profile.timeEstimationMultiplier],
   );
 
   const stuck = useCallback(
     (reason: StallReason) => {
-      // Record stall start; reason captured immediately (1-tap rule).
+      // 1.6: capture stall start (once) and write a partial session row
+      // immediately so the rescue is durable in IndexedDB, not just state.
       if (stallStartRef.current === null) stallStartRef.current = Date.now();
-      setStallReasons((prev) => [...prev, reason]);
+      stallReasonsRef.current = [...stallReasonsRef.current, reason];
+      const now = Date.now();
+
       setScreen((prev) => {
         if (prev.name !== 'timer') return prev;
-        // Shrink ONLY the current step into a 2-minute micro-action.
+
+        // 1.6b: shrink the current step to a 2-minute micro-action for the
+        // TIMER, but keep the ORIGINAL estimatedMinutes in the row so the
+        // time multiplier never learns from rescue durations.
         const steps = [...prev.steps];
         const cur = steps[prev.stepIndex];
         if (cur) {
           steps[prev.stepIndex] = {
             ...cur,
             text: `Micro-step: ${cur.text.replace(/^Micro-step: /, '').split('.')[0] ?? cur.text} — just start, 2 minutes only`,
-            estimatedMinutes: 2,
+            estimatedMinutes: Math.min(cur.estimatedMinutes, 2),
           };
         }
-        return { ...prev, steps, endTimestamp: Date.now() + RESCUE_SECONDS * 1000 };
+
+        const partial: SessionRow = {
+          id: stalledRowRef.current?.id,
+          startedAt: prev.startedAt,
+          hourOfDay: new Date(prev.startedAt).getHours(),
+          energy,
+          taskText: prev.taskText,
+          stepIndex: prev.stepIndex,
+          stepText: steps[prev.stepIndex]?.text ?? '',
+          estimatedMinutes: prev.steps[prev.stepIndex]?.estimatedMinutes ?? 5,
+          endTimestamp: now + RESCUE_SECONDS * 1000,
+          stallSeconds: Math.round((now - stallStartRef.current!) / 1000),
+          stallReasons: [...stallReasonsRef.current],
+          stepCount: prev.steps.length,
+          wasRescued: true,
+        };
+        void addRow(partial).then((saved) => {
+          stalledRowRef.current = saved;
+        });
+
+        return {
+          ...prev,
+          steps,
+          endTimestamp: now + RESCUE_SECONDS * 1000,
+          stallSeconds: Math.round((now - stallStartRef.current!) / 1000),
+          stallReasons: [...stallReasonsRef.current],
+        };
       });
       setRescueUsed(true);
     },
-    [],
+    [energy, addRow],
   );
 
   const finishStep = useCallback(() => {
+    // 1.6a: accumulate in the ref (never read state set moments earlier).
     if (stallStartRef.current !== null) {
-      setStallSeconds(Math.round((Date.now() - stallStartRef.current) / 1000));
+      stallSecondsRef.current += Math.round((Date.now() - stallStartRef.current) / 1000);
       stallStartRef.current = null;
     }
     setScreen((prev) => {
       if (prev.name !== 'timer') return prev;
-      return { ...prev, name: 'outcome', startedAt: Date.now(), stallSeconds, stallReasons };
+      return {
+        ...prev,
+        name: 'outcome',
+        stallSeconds: stallSecondsRef.current,
+        stallReasons: [...stallReasonsRef.current],
+      };
     });
-  }, [stallSeconds, stallReasons]);
+  }, []);
 
   const logOutcome = useCallback(
     async (outcome: Outcome, obstacle?: Obstacle) => {
       if (screen.name !== 'outcome') return;
-      const estimated = screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5;
-      await addRow({
+      const finishedAt = Date.now();
+      const row: SessionRow = {
+        id: stalledRowRef.current?.id, // 1.6c: update the stalled row in place
         startedAt: screen.startedAt,
         hourOfDay: new Date(screen.startedAt).getHours(),
         energy,
         taskText: screen.taskText,
         stepIndex: screen.stepIndex,
         stepText: screen.steps[screen.stepIndex]?.text ?? '',
-        estimatedMinutes: estimated,
+        estimatedMinutes: screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5,
         endTimestamp: screen.endTimestamp,
-        actualMinutes: Math.max(
-          1,
-          Math.round(
-            (Date.now() - screen.startedAt) / 60_000,
-          ),
-        ),
+        actualMinutes: Math.max(1, Math.round((finishedAt - screen.startedAt) / 60_000)),
         outcome,
         obstacle,
-        stallSeconds,
-        stallReasons,
+        stallSeconds: stallSecondsRef.current,
+        stallReasons: [...stallReasonsRef.current],
         stepCount: screen.steps.length,
         wasRescued: rescueUsed,
-      });
-      // Back to the top of the loop: 1-tap check-in again.
-      setStallSeconds(0);
-      setStallReasons([]);
+      };
+      if (stalledRowRef.current) {
+        await updateRow(row); // put() updates by keyPath id
+      } else {
+        await addRow(row);
+      }
+
+      // Reset per-session tracking.
+      stallSecondsRef.current = 0;
+      stallReasonsRef.current = [];
+      stalledRowRef.current = null;
       setRescueUsed(false);
+
+      // 1.9: after a done/partly-done step, advance to the next step of the
+      // SAME task — the one-task-at-a-time loop — instead of restarting.
+      const nextIndex = screen.stepIndex + 1;
+      if (outcome !== 'skipped' && nextIndex < screen.steps.length) {
+        setScreen({
+          name: 'steps',
+          taskText: screen.taskText,
+          steps: screen.steps,
+          source: screen.source,
+        });
+        return;
+      }
+      // Task finished (or skipped past the end): fresh check-in.
       setScreen({ name: 'checkin' });
+      setTaskDraft('');
     },
-    [screen, energy, addRow, stallSeconds, stallReasons, rescueUsed],
+    [screen, energy, addRow, updateRow, rescueUsed],
   );
 
   return {
     screen,
     energy,
     streaming,
-    stallSeconds,
-    stallReasons,
+    taskDraft,
+    setTaskDraft,
     pickEnergy,
     submitTask,
     startStep,

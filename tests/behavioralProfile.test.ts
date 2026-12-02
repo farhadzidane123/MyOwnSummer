@@ -72,7 +72,8 @@ describe('computeStallThreshold', () => {
   });
 
   it('detects the step index where stalls rise', () => {
-    // Sessions on steps 0-1 never stall; step 2+ stalls 80% of the time.
+    // Steps 0-1 never stall; steps 2 AND 3 both stall ~80% of the time, so
+    // the strongest rising edge is the k=2 boundary.
     const rows: SessionRow[] = [];
     for (let i = 0; i < 6; i++) {
       rows.push(row({ stepIndex: 0, outcome: 'done' }));
@@ -81,12 +82,30 @@ describe('computeStallThreshold', () => {
     for (let i = 0; i < 8; i++) {
       rows.push(row({ stepIndex: 2, stallSeconds: 240, stallReasons: ['too_big'] }));
       rows.push(row({ stepIndex: 3, stallSeconds: 300, stallReasons: ['distracted'] }));
-      rows.push(
-        row({ stepIndex: 2, stallSeconds: 0, stallReasons: [], outcome: 'partly_done' }),
-      );
     }
-    // Expect threshold around 2 (stalls begin at step index 2).
-    expect(computeStallThreshold(rows)).toBeLessThanOrEqual(2);
+    for (let i = 0; i < 2; i++) {
+      rows.push(row({ stepIndex: 2, stallSeconds: 0, stallReasons: [], outcome: 'partly_done' }));
+      rows.push(row({ stepIndex: 3, stallSeconds: 0, stallReasons: [], outcome: 'partly_done' }));
+    }
+    // Exact rising edge: stalls begin at step index 2, so threshold = 2.
+    // (An inverted comparison would return a higher k and fail this.)
+    expect(computeStallThreshold(rows)).toBe(2);
+  });
+
+  it('does not confuse a FALLING stall rate with a rising edge', () => {
+    // Stalls concentrated early (steps 0-1); later steps are clean, and the
+    // overall stall rate is low. No rising edge exists, so the default 3
+    // applies — the split at the falling boundary must NOT be picked.
+    const rows: SessionRow[] = [];
+    for (let i = 0; i < 2; i++) {
+      rows.push(row({ stepIndex: 0, stallSeconds: 240, stallReasons: ['too_big'] }));
+      rows.push(row({ stepIndex: 1, stallSeconds: 300, stallReasons: ['distracted'] }));
+    }
+    for (let i = 0; i < 6; i++) {
+      rows.push(row({ stepIndex: 2, outcome: 'done' }));
+      rows.push(row({ stepIndex: 3, outcome: 'done' }));
+    }
+    expect(computeStallThreshold(rows)).toBe(3);
   });
 });
 

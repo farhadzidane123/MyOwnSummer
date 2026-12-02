@@ -7,13 +7,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   addSession,
   clearSessions,
-  AnchorDB,
   getMeta,
   getSessions,
   openDB,
+  putSession,
   setMeta,
-  SessionRow,
 } from './db/schema';
+import type { AnchorDB, SessionRow } from './db/schema';
 import { computeBehavioralProfile } from './profile/behavioralProfile';
 import { generateDemoHistory } from './demo/seed';
 
@@ -43,14 +43,9 @@ export function useAnchorStore() {
       if (!db) return;
       const storedDemo = ((await getMeta(db, DEMO_KEY)) as DemoState | undefined) ?? 'off';
       setDemoState(storedDemo);
-      const stored = await getSessions(db);
-      if (storedDemo === 'day14') {
-        // Seeded history: real stored rows (from the seed write) + any live
-        // actions taken during the demo, all counted by the live profile.
-        setRows(stored);
-      } else {
-        setRows(stored);
-      }
+      // Seeded demo rows and live rows live in the same store; the profile
+      // always computes live from whatever is stored.
+      setRows(await getSessions(db));
     },
     [],
   );
@@ -76,9 +71,19 @@ export function useAnchorStore() {
   );
 
   const addRow = useCallback(
-    async (row: SessionRow) => {
-      if (!db) return;
-      await addSession(db, row);
+    async (row: SessionRow): Promise<SessionRow> => {
+      if (!db) return row;
+      const saved = await addSession(db, row);
+      await refresh(db);
+      return saved;
+    },
+    [db, refresh],
+  );
+
+  const updateRow = useCallback(
+    async (row: SessionRow): Promise<void> => {
+      if (!db || row.id === undefined) return;
+      await putSession(db, row);
       await refresh(db);
     },
     [db, refresh],
@@ -93,6 +98,7 @@ export function useAnchorStore() {
     demoState,
     setDemo,
     addRow,
+    updateRow,
     refresh: () => refresh(db),
   };
 }
