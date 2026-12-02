@@ -1,0 +1,98 @@
+/**
+ * Anchor — local store hook: IndexedDB rows -> live Behavioral Profile.
+ * Demo Mode swaps an empty Day-1 dataset for the seeded 14-day history.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  addSession,
+  clearSessions,
+  AnchorDB,
+  getMeta,
+  getSessions,
+  openDB,
+  setMeta,
+  SessionRow,
+} from './db/schema';
+import { computeBehavioralProfile } from './profile/behavioralProfile';
+import { generateDemoHistory } from './demo/seed';
+
+export type DemoState = 'off' | 'day14';
+
+const DEMO_KEY = 'demoState';
+
+export function useAnchorStore() {
+  const [db, setDb] = useState<AnchorDB | null>(null);
+  const [rows, setRows] = useState<SessionRow[]>([]);
+  const [demoState, setDemoState] = useState<DemoState>('off');
+
+  // Open the DB once.
+  useEffect(() => {
+    let cancelled = false;
+    openDB().then((d) => {
+      if (!cancelled) setDb(d);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load rows + demo flag whenever the DB changes.
+  const refresh = useCallback(
+    async (db: AnchorDB | null) => {
+      if (!db) return;
+      const storedDemo = ((await getMeta(db, DEMO_KEY)) as DemoState | undefined) ?? 'off';
+      setDemoState(storedDemo);
+      const stored = await getSessions(db);
+      if (storedDemo === 'day14') {
+        // Seeded history: real stored rows (from the seed write) + any live
+        // actions taken during the demo, all counted by the live profile.
+        setRows(stored);
+      } else {
+        setRows(stored);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    void refresh(db);
+  }, [db, refresh]);
+
+  const setDemo = useCallback(
+    async (next: DemoState) => {
+      if (!db) return;
+      await clearSessions(db);
+      if (next === 'day14') {
+        // Seed the simulated history as real rows so live taps update metrics.
+        for (const row of generateDemoHistory()) {
+          await addSession(db, { ...row, taskText: row.taskText });
+        }
+      }
+      await setMeta(db, DEMO_KEY, next);
+      await refresh(db);
+    },
+    [db, refresh],
+  );
+
+  const addRow = useCallback(
+    async (row: SessionRow) => {
+      if (!db) return;
+      await addSession(db, row);
+      await refresh(db);
+    },
+    [db, refresh],
+  );
+
+  const profile = useMemo(() => computeBehavioralProfile(rows), [rows]);
+
+  return {
+    db,
+    rows,
+    profile,
+    demoState,
+    setDemo,
+    addRow,
+    refresh: () => refresh(db),
+  };
+}

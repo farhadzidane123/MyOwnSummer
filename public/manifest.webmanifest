@@ -1,0 +1,18 @@
+{
+  "name": "Anchor",
+  "short_name": "Anchor",
+  "description": "One small task at a time. Learns how you work.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1c1917",
+  "theme_color": "#1c1917",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

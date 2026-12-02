@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeBehavioralProfile,
+  computeBestTimeOfDay,
+  computeStallThreshold,
+  computeTimeEstimationMultiplier,
+  computeTopLowEnergyBlocker,
+} from '../src/profile/behavioralProfile';
+import type { Obstacle, SessionRow } from '../src/db/schema';
+
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+
+function row(overrides: Partial<SessionRow> = {}): SessionRow {
+  const startedAt = new Date(2026, 11, 1, 10, 0, 0).getTime();
+  return {
+    startedAt,
+    hourOfDay: 10,
+    energy: 'medium',
+    taskText: 'Write essay introduction',
+    stepIndex: 0,
+    stepText: 'Open doc and type a rough title',
+    estimatedMinutes: 5,
+    actualMinutes: 5,
+    outcome: 'done',
+    stallSeconds: 0,
+    stallReasons: [],
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// timeEstimationMultiplier
+// ---------------------------------------------------------------------------
+
+describe('computeTimeEstimationMultiplier', () => {
+  it('returns default 1x on cold start (fewer than 3 sessions with estimates)', () => {
+    const rows = [
+      row({ estimatedMinutes: 5, actualMinutes: 12 }),
+      row({ estimatedMinutes: 5, actualMinutes: 8 }),
+    ];
+    expect(computeTimeEstimationMultiplier(rows)).toBe(1);
+  });
+
+  it('computes the ratio of actual to estimated minutes (e.g. 1.45x)', () => {
+    // ratios: 2, 1.5, 1.4 -> mean ~1.63
+    const rows = [
+      row({ estimatedMinutes: 10, actualMinutes: 20 }),
+      row({ estimatedMinutes: 10, actualMinutes: 15 }),
+      row({ estimatedMinutes: 10, actualMinutes: 14 }),
+    ];
+    expect(computeTimeEstimationMultiplier(rows)).toBe(1.63);
+  });
+
+  it('clamps extreme outliers to [0.5, 4]', () => {
+    const rows = [
+      row({ estimatedMinutes: 5, actualMinutes: 500 }),
+      row({ estimatedMinutes: 5, actualMinutes: 480 }),
+      row({ estimatedMinutes: 5, actualMinutes: 470 }),
+    ];
+    expect(computeTimeEstimationMultiplier(rows)).toBe(4);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// stallThreshold
+// ---------------------------------------------------------------------------
+
+describe('computeStallThreshold', () => {
+  it('returns default 3 with too little data', () => {
+    expect(computeStallThreshold([row(), row()])).toBe(3);
+  });
+
+  it('detects the step index where stalls rise', () => {
+    // Sessions on steps 0-1 never stall; step 2+ stalls 80% of the time.
+    const rows: SessionRow[] = [];
+    for (let i = 0; i < 6; i++) {
+      rows.push(row({ stepIndex: 0, outcome: 'done' }));
+      rows.push(row({ stepIndex: 1, outcome: 'done' }));
+    }
+    for (let i = 0; i < 8; i++) {
+      rows.push(row({ stepIndex: 2, stallSeconds: 240, stallReasons: ['too_big'] }));
+      rows.push(row({ stepIndex: 3, stallSeconds: 300, stallReasons: ['distracted'] }));
+      rows.push(
+        row({ stepIndex: 2, stallSeconds: 0, stallReasons: [], outcome: 'partly_done' }),
+      );
+    }
+    // Expect threshold around 2 (stalls begin at step index 2).
+    expect(computeStallThreshold(rows)).toBeLessThanOrEqual(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// topLowEnergyBlocker
+// ---------------------------------------------------------------------------
+
+describe('computeTopLowEnergyBlocker', () => {
+  it('returns null with no low-energy sessions', () => {
+    expect(computeTopLowEnergyBlocker([row({ energy: 'high' })])).toBeNull();
+  });
+
+  it('finds the most frequent blocker on low-energy sessions', () => {
+    const blocker: Obstacle = 'too_big';
+    const rows = [
+      row({ energy: 'low', obstacle: blocker }),
+      row({ energy: 'low', obstacle: blocker }),
+      row({ energy: 'low', obstacle: 'distracted' }),
+    ];
+    expect(computeTopLowEnergyBlocker(rows)).toBe('too_big');
+  });
+
+  it('ignores blockers from high-energy sessions', () => {
+    const rows = [
+      row({ energy: 'high', obstacle: 'distracted' }),
+      row({ energy: 'high', obstacle: 'distracted' }),
+      row({ energy: 'low', obstacle: 'too_big' }),
+      row({ energy: 'low', obstacle: 'too_big' }),
+    ];
+    expect(computeTopLowEnergyBlocker(rows)).toBe('too_big');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// bestTimeOfDay
+// ---------------------------------------------------------------------------
+
+describe('computeBestTimeOfDay', () => {
+  it('returns null with no finished sessions', () => {
+    expect(computeBestTimeOfDay([row({ outcome: undefined })])).toBeNull();
+  });
+
+  it('finds the hour with the best completion rate', () => {
+    const rows: SessionRow[] = [];
+    // 9am: 3/4 done; 2pm: 3/4 done; 8pm: 4/4 done.
+    for (let i = 0; i < 3; i++) {
+      rows.push(row({ startedAt: hourAt(9), outcome: 'done' }));
+    }
+    rows.push(row({ startedAt: hourAt(9), outcome: 'skipped' }));
+    for (let i = 0; i < 3; i++) {
+      rows.push(row({ startedAt: hourAt(14), outcome: 'done' }));
+    }
+    rows.push(row({ startedAt: hourAt(14), outcome: 'skipped' }));
+    for (let i = 0; i < 4; i++) {
+      rows.push(row({ startedAt: hourAt(20), outcome: 'done' }));
+    }
+    expect(computeBestTimeOfDay(rows)).toBe(20);
+  });
+
+  it('ignores hour buckets with fewer than 2 sessions', () => {
+    const rows = [
+      row({ startedAt: hourAt(7), outcome: 'done' }), // lone 7am session
+      row({ startedAt: hourAt(10), outcome: 'done' }),
+      row({ startedAt: hourAt(10), outcome: 'done' }),
+    ];
+    expect(computeBestTimeOfDay(rows)).toBe(10);
+  });
+});
+
+function hourAt(hour: number): number {
+  // Local-time date so new Date(...).getHours() returns `hour` in any timezone.
+  return new Date(2026, 11, 1, hour, 0, 0).getTime();
+}
+
+// ---------------------------------------------------------------------------
+// Full profile + pill copy
+// ---------------------------------------------------------------------------
+
+describe('computeBehavioralProfile', () => {
+  it('Day 1 (empty rows) yields the neutral profile with no adaptations', () => {
+    const p = computeBehavioralProfile([]);
+    expect(p.sessionCount).toBe(0);
+    expect(p.timeEstimationMultiplier).toBe(1);
+    expect(p.stallThreshold).toBe(3);
+    expect(p.topLowEnergyBlocker).toBeNull();
+    expect(p.bestTimeOfDay).toBeNull();
+    expect(p.adaptations).toEqual([]);
+    expect(p.inputsUsed.multiplier).toBe(false);
+  });
+
+  it('Day 14 simulated history yields adaptations and pill copy', () => {
+    const rows: SessionRow[] = [];
+    // 14 days of evening sessions, consistently overrunning estimates,
+    // stalling on later steps, low-energy with "too_big".
+    for (let day = 0; day < 14; day++) {
+      const startedAt = new Date(2026, 11, 1 + day, 20, 0, 0).getTime();
+      rows.push(
+        row({
+          startedAt,
+          hourOfDay: 20,
+          energy: day % 3 === 0 ? 'low' : 'medium',
+          estimatedMinutes: 10,
+          actualMinutes: day % 4 === 0 ? 12 : 16,
+          outcome: day % 5 === 0 ? 'partly_done' : 'done',
+          obstacle: day % 3 === 0 ? 'too_big' : undefined,
+          stepIndex: 2,
+          stallSeconds: day % 2 === 0 ? 260 : 0,
+          stallReasons: day % 2 === 0 ? ['too_big'] : [],
+        }),
+      );
+    }
+    const p = computeBehavioralProfile(rows);
+    expect(p.sessionCount).toBe(14);
+    expect(p.timeEstimationMultiplier).toBeGreaterThan(1);
+    expect(p.topLowEnergyBlocker).toBe('too_big');
+    expect(p.bestTimeOfDay).toBe(20);
+    expect(p.adaptations.length).toBeGreaterThan(0);
+    expect(p.adaptations.some((a) => a.includes('padded'))).toBe(true);
+    expect(p.adaptations.some((a) => a.includes('too_big'))).toBe(true);
+    expect(p.adaptations.some((a) => a.toLowerCase().includes('evening'))).toBe(true);
+  });
+
+  it('live actions visibly move the numbers (completing a step changes the profile)', () => {
+    const base = [
+      row({ estimatedMinutes: 10, actualMinutes: 20 }),
+      row({ estimatedMinutes: 10, actualMinutes: 15 }),
+    ];
+    const before = computeBehavioralProfile(base);
+    const after = computeBehavioralProfile([
+      ...base,
+      row({ estimatedMinutes: 10, actualMinutes: 14 }),
+    ]);
+    expect(after.timeEstimationMultiplier).not.toBe(before.timeEstimationMultiplier);
+  });
+});
