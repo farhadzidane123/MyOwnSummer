@@ -7,9 +7,6 @@
 
 import type { SessionRow } from '../db/schema';
 
-const HOUR = 3600_000;
-const DAY = 24 * HOUR;
-
 /**
  * Deterministic-ish generator so the demo is repeatable run-to-run.
  * 14 days ending "today", 1-3 sessions per day, mostly evening sessions.

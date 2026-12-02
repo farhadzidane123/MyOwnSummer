@@ -189,6 +189,17 @@ export function computeTopLowEnergyBlocker(
 // ---------------------------------------------------------------------------
 
 /**
+ * Hour of day for a row: uses the denormalized `hourOfDay` column when valid,
+ * else recomputes from `startedAt` (legacy rows).
+ */
+function hourOfRow(r: SessionRow): number {
+  if (typeof r.hourOfDay === 'number' && r.hourOfDay >= 0 && r.hourOfDay <= 23) {
+    return r.hourOfDay;
+  }
+  return hourOf(r.startedAt);
+}
+
+/**
  * Hour bucket with the highest completion rate, minimum 2 sessions in the
  * bucket. Returns null when there's no confident signal yet.
  */
@@ -198,7 +209,7 @@ export function computeBestTimeOfDay(rows: SessionRow[]): number | null {
 
   const buckets = new Map<number, { done: number; total: number }>();
   for (const r of finished) {
-    const hour = hourOf(r.startedAt);
+    const hour = hourOfRow(r);
     const b = buckets.get(hour) ?? { done: 0, total: 0 };
     b.total += 1;
     if (isCompleted(r)) b.done += 1;
@@ -222,7 +233,7 @@ function computeCompletionByHour(rows: SessionRow[]): BehavioralProfile['complet
   const finished = rows.filter((r) => r.outcome !== undefined);
   const buckets = new Map<number, { done: number; total: number }>();
   for (const r of finished) {
-    const hour = hourOf(r.startedAt);
+    const hour = hourOfRow(r);
     const b = buckets.get(hour) ?? { done: 0, total: 0 };
     b.total += 1;
     if (isCompleted(r)) b.done += 1;

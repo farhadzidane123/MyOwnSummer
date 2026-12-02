@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.functions.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -24,6 +24,7 @@
   },
   "homepage": "https://github.com/farhadzidane123/MyOwnSummer#readme",
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",

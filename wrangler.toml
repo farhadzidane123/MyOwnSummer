@@ -1,0 +1,12 @@
+name = "anchor"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+# Stateless LLM proxy secrets — set with:
+#   npx wrangler pages secret put LLM_BASE_URL --project-name anchor
+#   npx wrangler pages secret put LLM_API_KEY --project-name anchor
+# Model can be a plain var:
+#   npx wrangler pages secret put LLM_MODEL --project-name anchor
+# Or put it in [vars] below.
+[vars]
+LLM_MODEL = "gpt-4o-mini"

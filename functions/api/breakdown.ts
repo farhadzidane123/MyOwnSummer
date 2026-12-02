@@ -15,7 +15,12 @@ interface Env {
   LLM_BASE_URL: string;
   LLM_API_KEY: string;
   LLM_MODEL: string;
+  /** Comma-separated origin allowlist; defaults to localhost dev origins. */
+  ALLOWED_ORIGINS?: string;
 }
+
+/** Hard cap on task text length — bounds token cost per request. */
+const MAX_TASK_TEXT_LENGTH = 500;
 
 interface BreakdownRequest {
   taskText?: string;
@@ -29,6 +34,24 @@ interface BreakdownRequest {
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  // 4.1: origin allowlist — only the deployed Pages site (and localhost for
+  // development) may call the proxy. Blocks cross-site key abuse.
+  const origin = request.headers.get('Origin') ?? request.headers.get('Referer') ?? '';
+  const allowedOrigins = (
+    env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173'
+  )
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const originOk =
+    origin === '' || // non-browser clients (curl, wrangler) for ops testing
+    allowedOrigins.some(
+      (allowed) => origin === allowed || origin.startsWith(`${allowed}/`),
+    );
+  if (!originOk) {
+    return json({ error: 'origin not allowed' }, 403);
+  }
+
   let body: BreakdownRequest;
   try {
     body = (await request.json()) as BreakdownRequest;
@@ -36,8 +59,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ error: 'invalid JSON body' }, 400);
   }
 
+  // 4.1: request length cap — bound cost per call.
   if (typeof body.taskText !== 'string' || body.taskText.trim().length === 0) {
     return json({ error: 'taskText is a required string' }, 400);
+  }
+  if (body.taskText.length > MAX_TASK_TEXT_LENGTH) {
+    return json({ error: `taskText exceeds ${MAX_TASK_TEXT_LENGTH} characters` }, 413);
   }
 
   const baseUrl = (env.LLM_BASE_URL ?? '').replace(/\/+$/, '');
@@ -85,6 +112,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 /**
  * Server-side prompt construction. The client sends only task text, energy
  * level, and the four behavioral metrics — never the instruction text.
+ * All client-supplied numbers are clamped before use.
  */
 function buildSystemPrompt(body: BreakdownRequest): string {
   const energy = body.energyLevel === 'low' || body.energyLevel === 'medium' || body.energyLevel === 'high'
@@ -96,20 +124,30 @@ function buildSystemPrompt(body: BreakdownRequest): string {
     high: 'The user has HIGH energy. Steps can be slightly larger but still concrete.',
   };
 
+  const clamp = (v: unknown, min: number, max: number): number | null => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+    return Math.min(Math.max(v, min), max);
+  };
   const profile = body.profile ?? {};
   const profileLines: string[] = [];
-  if (typeof profile.timeEstimationMultiplier === 'number' && profile.timeEstimationMultiplier > 1) {
+  const multiplier = clamp(profile.timeEstimationMultiplier, 0.5, 4);
+  if (multiplier !== null && multiplier > 1) {
     profileLines.push(
-      `- The user typically takes ${profile.timeEstimationMultiplier}x longer than they estimate. Estimate step durations accordingly.`,
+      `- The user typically takes ${multiplier}x longer than they estimate. Estimate step durations accordingly.`,
     );
   }
-  if (typeof profile.stallThreshold === 'number' && profile.stallThreshold < 5) {
+  const stallThreshold = clamp(profile.stallThreshold, 1, 6);
+  if (stallThreshold !== null && stallThreshold < 5) {
     profileLines.push(
-      `- Stalls historically rise after step ${profile.stallThreshold}. Never show more than ${profile.stallThreshold} steps in sequence; keep the breakdown short.`,
+      `- Stalls historically rise after step ${stallThreshold}. Never show more than ${stallThreshold} steps in sequence; keep the breakdown short.`,
     );
   }
-  if (profile.topLowEnergyBlocker) {
-    const blocker = profile.topLowEnergyBlocker;
+  const blocker =
+    typeof profile.topLowEnergyBlocker === 'string' &&
+    ['too_big', 'distracted', 'unclear'].includes(profile.topLowEnergyBlocker)
+      ? profile.topLowEnergyBlocker
+      : null;
+  if (blocker) {
     const blockerGuidance: Record<string, string> = {
       too_big: 'On low-energy days this user tends to stall because steps feel too big. Make step 1 a 2-minute physical micro-action (e.g. "open the doc and type a rough title").',
       distracted: 'On low-energy days this user gets distracted. Step 1 should be one single physical action with nothing else attached (e.g. "put phone in another room").',
@@ -118,9 +156,10 @@ function buildSystemPrompt(body: BreakdownRequest): string {
     const g = blockerGuidance[blocker];
     if (g) profileLines.push(g);
   }
-  if (typeof profile.bestTimeOfDay === 'number') {
+  const bestTimeOfDay = clamp(profile.bestTimeOfDay, 0, 23);
+  if (bestTimeOfDay !== null) {
     profileLines.push(
-      `- The user's best completion window is around hour ${profile.bestTimeOfDay}.`,
+      `- The user's best completion window is around hour ${bestTimeOfDay}.`,
     );
   }
 

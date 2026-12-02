@@ -22,7 +22,23 @@ self.addEventListener('fetch', (event) => {
   // LLM proxy: never cache, never store (stateless rule).
   if (url.pathname.startsWith('/api/')) return;
 
-  // App shell + assets: cache-first (immutable hashed builds).
+  // 4.3: navigations use network-first so phones pick up new deploys
+  // immediately; the cache only serves offline. index.html is not hashed,
+  // so cache-first navigations would keep stale builds after redeploy.
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put('/', copy));
+          return res;
+        })
+        .catch(() => caches.match('/')),
+    );
+    return;
+  }
+
+  // Static assets (immutable hashed builds): cache-first.
   if (event.request.method === 'GET') {
     event.respondWith(
       caches.match(event.request).then(

@@ -16,7 +16,8 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
   const startedAt = new Date(2026, 11, 1, 10, 0, 0).getTime();
   return {
     startedAt,
-    hourOfDay: 10,
+    // Denormalized column must agree with startedAt unless overridden.
+    hourOfDay: new Date(startedAt).getHours(),
     energy: 'medium',
     taskText: 'Write essay introduction',
     stepIndex: 0,
@@ -153,24 +154,24 @@ describe('computeBestTimeOfDay', () => {
     const rows: SessionRow[] = [];
     // 9am: 3/4 done; 2pm: 3/4 done; 8pm: 4/4 done.
     for (let i = 0; i < 3; i++) {
-      rows.push(row({ startedAt: hourAt(9), outcome: 'done' }));
+      rows.push(row({ startedAt: hourAt(9), hourOfDay: 9, outcome: 'done' }));
     }
-    rows.push(row({ startedAt: hourAt(9), outcome: 'skipped' }));
+    rows.push(row({ startedAt: hourAt(9), hourOfDay: 9, outcome: 'skipped' }));
     for (let i = 0; i < 3; i++) {
-      rows.push(row({ startedAt: hourAt(14), outcome: 'done' }));
+      rows.push(row({ startedAt: hourAt(14), hourOfDay: 14, outcome: 'done' }));
     }
-    rows.push(row({ startedAt: hourAt(14), outcome: 'skipped' }));
+    rows.push(row({ startedAt: hourAt(14), hourOfDay: 14, outcome: 'skipped' }));
     for (let i = 0; i < 4; i++) {
-      rows.push(row({ startedAt: hourAt(20), outcome: 'done' }));
+      rows.push(row({ startedAt: hourAt(20), hourOfDay: 20, outcome: 'done' }));
     }
     expect(computeBestTimeOfDay(rows)).toBe(20);
   });
 
   it('ignores hour buckets with fewer than 2 sessions', () => {
     const rows = [
-      row({ startedAt: hourAt(7), outcome: 'done' }), // lone 7am session
-      row({ startedAt: hourAt(10), outcome: 'done' }),
-      row({ startedAt: hourAt(10), outcome: 'done' }),
+      row({ startedAt: hourAt(7), hourOfDay: 7, outcome: 'done' }), // lone 7am session
+      row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }),
+      row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }),
     ];
     expect(computeBestTimeOfDay(rows)).toBe(10);
   });
