@@ -24,66 +24,6 @@ export interface BreakdownResult {
 }
 
 // ---------------------------------------------------------------------------
-// Prompt building (profile injection — the "adapted" part)
-// ---------------------------------------------------------------------------
-
-export function buildBreakdownPrompt(input: {
-  taskText: string;
-  energy: EnergyLevel;
-  profile: BehavioralProfile;
-}): { system: string; user: string; maskEntries: ReturnType<typeof maskText>['entries'] } {
-  const { taskText, energy, profile } = input;
-  const { maskedText, entries } = maskText(taskText);
-
-  const energyGuidance: Record<EnergyLevel, string> = {
-    low: 'The user is LOW on energy right now. The first step must be trivially small (2 minutes or less) and require no decisions.',
-    medium: 'The user has MEDIUM energy. Keep steps small and concrete.',
-    high: 'The user has HIGH energy. Steps can be slightly larger but still concrete.',
-  };
-
-  const blockerGuidance: Record<string, string> = {
-    too_big: 'On low-energy days this user tends to stall because steps feel too big. Make step 1 a 2-minute physical micro-action (e.g. "open the doc and type a rough title").',
-    distracted: 'On low-energy days this user gets distracted. Step 1 should be one single physical action with nothing else attached (e.g. "put phone in another room").',
-    unclear: 'On low-energy days this user stalls because the next action is unclear. Step 1 must name the exact file/tool and the exact first action.',
-  };
-
-  const profileLines: string[] = [];
-  if (profile.inputsUsed.multiplier) {
-    profileLines.push(
-      `- The user typically takes ${profile.timeEstimationMultiplier}x longer than they estimate. Estimate step durations accordingly.`,
-    );
-  }
-  if (profile.inputsUsed.stallThreshold) {
-    profileLines.push(
-      `- Stalls historically rise after step ${profile.stallThreshold}. Never show more than ${profile.stallThreshold} steps in sequence; keep the breakdown short.`,
-    );
-  }
-  if (profile.topLowEnergyBlocker) {
-    profileLines.push(blockerGuidance[profile.topLowEnergyBlocker] ?? '');
-  }
-  if (profile.bestTimeOfDay !== null) {
-    profileLines.push(
-      `- The user's best completion window is around hour ${profile.bestTimeOfDay}; they are working now at hour ${new Date().getHours()}.`,
-    );
-  }
-
-  const system = [
-    'You break a single task down into tiny, concrete, immediately-startable steps for a person with ADHD.',
-    'Rules:',
-    '- First step must be a physical micro-action that takes 2 minutes or less. Never generic ("research and outline"); always concrete ("open the doc and type a terrible title").',
-    '- Each step states one action, names the exact tool/file/place, and includes an estimated duration in minutes.',
-    '- 3-6 steps total. Short sentences.',
-    `- ${energyGuidance[energy]}`,
-    ...(profileLines.length > 0 ? ["Behavioral profile (learned from this user's own sessions):", ...profileLines] : []),
-    'Return ONLY a JSON array: [{"text": string, "estimatedMinutes": number}]. No prose, no markdown fences.',
-  ].join('\n');
-
-  const user = `Task: ${maskedText}`;
-
-  return { system, user, maskEntries: entries };
-}
-
-// ---------------------------------------------------------------------------
 // Fallback templates (Rule 8: never block the loop)
 // Profile-aware: an API failure must not remove all visible adaptation, so
 // the profile still caps step count and sizes the first step.

@@ -132,8 +132,11 @@ function buildSystemPrompt(body: BreakdownRequest): string {
   const profileLines: string[] = [];
   const multiplier = clamp(profile.timeEstimationMultiplier, 0.5, 4);
   if (multiplier !== null && multiplier > 1) {
+    // Context ONLY — the client pads the timer in startStep/StepsScreen.
+    // The model must NOT also inflate its estimates, or the multiplier is
+    // applied twice (the double-padding bug).
     profileLines.push(
-      `- The user typically takes ${multiplier}x longer than they estimate. Estimate step durations accordingly.`,
+      `- The user typically takes ${multiplier}x longer than they estimate. Give honest, un-padded estimates; the app adjusts the timer itself.`,
     );
   }
   const stallThreshold = clamp(profile.stallThreshold, 1, 6);
