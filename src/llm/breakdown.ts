@@ -233,7 +233,7 @@ export async function streamBreakdown(input: {
  * Extract the content delta from one SSE line, or null for keep-alives,
  * [DONE], comments, and non-data lines.
  */
-function extractDelta(line: string): string | null {
+export function extractDelta(line: string): string | null {
   const trimmed = line.trim();
   if (!trimmed.startsWith('data:')) return null;
   const data = trimmed.slice('data:'.length).trim();
@@ -251,7 +251,7 @@ function extractDelta(line: string): string | null {
 }
 
 /** Close unterminated JSON objects so partial arrays still parse. */
-function partialJson(text: string): string {
+export function partialJson(text: string): string {
   const s = text.replace(/```(?:json)?/g, '').trim();
   if (!s.startsWith('[')) return s;
   // Drop a trailing incomplete object (no closing brace yet).

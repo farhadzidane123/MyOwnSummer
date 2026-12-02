@@ -60,6 +60,16 @@ describe('maskText', () => {
     expect(result.maskedText).toContain('Zoom');
     expect(result.maskedText).toContain('Notion');
   });
+
+  it('exercises the allowlist on person-pattern matches (Zoom follows the person regex shape)', () => {
+    // "tell Zoom about" matches the person pattern (capitalized token +
+    // "about"), so only the NON_NAME_CAPITALIZED allowlist keeps Zoom alive.
+    const result = maskText('tell Zoom about the meeting and tell Sarah about it');
+    expect(result.maskedText).toContain('Zoom');
+    expect(result.maskedText).not.toContain('Sarah');
+    const people = result.entries.filter((e) => e.category === 'person');
+    expect(people.map((p) => p.original)).toEqual(['Sarah']);
+  });
 });
 
 describe('restoreMasked', () => {
