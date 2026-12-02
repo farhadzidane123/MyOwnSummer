@@ -70,6 +70,7 @@ export function generateDemoHistory(now = Date.now()): SessionRow[] {
         stallReasons,
         stepCount: stepList.length,
         wasRescued: stalled,
+        simulated: true, // Demo Mode seed row — deletable, never real history
       });
     }
   }

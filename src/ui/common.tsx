@@ -5,10 +5,12 @@ import type { OutboundPayload } from '../privacy/masking';
 
 export function Header({
   demoState,
+  demoBusy,
   onToggleDemo,
   onInspect,
 }: {
   demoState: DemoState;
+  demoBusy: boolean;
   onToggleDemo: () => void;
   onInspect: () => void;
 }): JSX.Element {
@@ -33,9 +35,14 @@ export function Header({
         <button
           type="button"
           onClick={onToggleDemo}
-          className="rounded-lg bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-200"
+          disabled={demoBusy}
+          className="rounded-lg bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-200 disabled:opacity-40"
         >
-          {demoState === 'day14' ? 'Demo Mode: On' : 'Demo Mode: Off'}
+          {demoBusy
+            ? 'Switching…'
+            : demoState === 'day14'
+              ? 'Demo Mode: On'
+              : 'Demo Mode: Off'}
         </button>
       </div>
     </header>

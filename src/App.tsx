@@ -19,14 +19,18 @@ import { inspectPayload } from './llm/breakdown';
 import type { OutboundPayload } from './privacy/masking';
 
 export default function App(): JSX.Element {
-  const { profile, demoState, setDemo, addRow, updateRow } = useAnchorStore();
+  const { profile, demoState, demoBusy, setDemo, addRow, updateRow } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
   const flow = useAnchorFlow(profile, addRow, updateRow);
 
   const toggleDemo = useCallback(() => {
+    if (demoBusy) return;
     const next: DemoState = demoState === 'day14' ? 'off' : 'day14';
-    void setDemo(next);
-  }, [demoState, setDemo]);
+    void setDemo(next).then(() => {
+      // Demo data changed under the flow: restart at the check-in screen.
+      flow.resetFlow();
+    });
+  }, [demoBusy, demoState, setDemo, flow]);
 
   const openInspector = useCallback(() => {
     // 3.2: show the REAL task text (draft or active task), not a placeholder.
@@ -51,7 +55,12 @@ export default function App(): JSX.Element {
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col">
-      <Header demoState={demoState} onToggleDemo={toggleDemo} onInspect={openInspector} />
+      <Header
+        demoState={demoState}
+        demoBusy={demoBusy}
+        onToggleDemo={toggleDemo}
+        onInspect={openInspector}
+      />
       <main className="flex-1">
         {flow.screen.name === 'checkin' && <CheckinScreen onPick={flow.pickEnergy} />}
         {flow.screen.name === 'task' && (

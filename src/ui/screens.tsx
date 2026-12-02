@@ -475,6 +475,19 @@ export function useAnchorFlow(
     [screen, energy, addRow, updateRow, rescueUsed],
   );
 
+  /** Hard reset of the flow to the check-in screen (e.g. after a Demo Mode
+   *  toggle, so the user never lands mid-session on stale data). */
+  const resetFlow = useCallback(() => {
+    stallStartRef.current = null;
+    stallSecondsRef.current = 0;
+    stallReasonsRef.current = [];
+    stalledRowRef.current = null;
+    setRescueUsed(false);
+    setStreaming(false);
+    setTaskDraft('');
+    setScreen({ name: 'checkin' });
+  }, []);
+
   return {
     screen,
     energy,
@@ -487,6 +500,7 @@ export function useAnchorFlow(
     stuck,
     finishStep,
     logOutcome,
+    resetFlow,
   };
 }
 

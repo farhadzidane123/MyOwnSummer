@@ -7,78 +7,15 @@
 // Core enums (persisted as plain strings in IndexedDB)
 // ---------------------------------------------------------------------------
 
-/** 1-tap energy check-in options. Keep the list short; it's 1 tap. */
-export type EnergyLevel = 'low' | 'medium' | 'high';
-
-/** 1-tap outcome after a step's focus session. */
-export type Outcome = 'done' | 'partly_done' | 'skipped';
-
-/** 1-tap reason when the user taps "I'm Stuck". */
-export type StallReason = 'too_big' | 'distracted' | 'unclear';
-
-/** Optional obstacle tags captured at outcome time. */
-export type Obstacle =
-  | 'too_big'
-  | 'distracted'
-  | 'unclear'
-  | 'tired'
-  | 'interrupted'
-  | 'no_time'
-  | 'other';
-
-// ---------------------------------------------------------------------------
-// Domain rows
-// ---------------------------------------------------------------------------
-
-/** One focus session on one step of one task. This row *is* the diary. */
-export interface SessionRow {
-  /** Auto-increment key from IndexedDB. */
-  id?: number;
-  /** Epoch ms when the session started (check-in + timer start). */
-  startedAt: number;
-  /** Hour of day (0-23) at session start; denormalized for fast bucketing. */
-  hourOfDay: number;
-  /** Energy level chosen at check-in. */
-  energy: EnergyLevel;
-  /** Raw task text as the user typed it. Stored locally in IndexedDB only;
-   *  masking happens solely on the LLM egress path, never in storage. */
-  taskText: string;
-  /** Index of the step this session targeted (0-based). */
-  stepIndex: number;
-  /** Step title as generated (already de-masked for display). */
-  stepText: string;
-  /** LLM's estimated minutes for this step, if known. */
-  estimatedMinutes?: number;
-  /** Epoch ms when the timer ends. The timer is always computed from this. */
-  endTimestamp?: number;
-  /** Wall-clock minutes actually spent (filled at outcome). */
-  actualMinutes?: number;
-  /** Outcome chosen by the user. */
-  outcome?: Outcome;
-  /** Optional obstacle tag chosen at outcome. */
-  obstacle?: Obstacle;
-  /** Total stall seconds accumulated during "I'm Stuck" rescues. */
-  stallSeconds?: number;
-  /** Reasons tapped across "I'm Stuck" rescues in this session. */
-  stallReasons?: StallReason[];
-  /** Total number of steps generated for the task. */
-  stepCount?: number;
-  /** True when the step was shrunk by a rescue (micro-action). */
-  wasRescued?: boolean;
-}
-
-/** Key-value metadata (e.g. demo mode flag, profile cache). */
-export interface MetaRow {
-  key: string;
-  value: string;
-}
+import type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow } from './types';
+export type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow };
 
 // ---------------------------------------------------------------------------
 // Database definition
 // ---------------------------------------------------------------------------
 
 export const DB_NAME = 'anchor-db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const STORE_SESSIONS = 'sessions';
 export const STORE_META = 'meta';
@@ -102,9 +39,18 @@ export function openDB(): Promise<AnchorDB> {
         store.createIndex('startedAt', 'startedAt');
         store.createIndex('hourOfDay', 'hourOfDay');
         store.createIndex('energy', 'energy');
+        // v2: Demo Mode needs to delete ONLY simulated rows on toggle.
+        store.createIndex('simulated', 'simulated');
       }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
+      }
+      // v2 upgrade path for existing v1 databases.
+      if (db.objectStoreNames.contains(STORE_SESSIONS)) {
+        const store = req.transaction?.objectStore(STORE_SESSIONS);
+        if (store && !store.indexNames.contains('simulated')) {
+          store.createIndex('simulated', 'simulated');
+        }
       }
     };
     req.onsuccess = () => resolve(req.result as AnchorDB);
@@ -167,6 +113,46 @@ export function getSessions(db: AnchorDB): Promise<SessionRow[]> {
 
 export function clearSessions(db: AnchorDB): Promise<undefined> {
   return tx<undefined>(db, STORE_SESSIONS, 'readwrite', (s) => s.clear());
+}
+
+/**
+ * Delete ONLY simulated (Demo Mode) rows. Real user history is never touched.
+ * Uses the `simulated` index; falls back to a cursor filter when the index
+ * is missing (pre-v2 databases).
+ */
+export async function clearDemoSessions(db: AnchorDB): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(STORE_SESSIONS, 'readwrite');
+    const store = transaction.objectStore(STORE_SESSIONS);
+
+    if (store.indexNames.contains('simulated')) {
+      // Index path: iterate the (small) simulated subset and delete by key.
+      const index = store.index('simulated');
+      const cursorReq = index.openCursor(IDBKeyRange.only(1));
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          void cursor.delete();
+          cursor.continue();
+        }
+      };
+    } else {
+      // Fallback: scan all rows, delete those flagged simulated.
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          const row = cursor.value as SessionRow;
+          if (row.simulated === true) void cursor.delete();
+          cursor.continue();
+        }
+      };
+    }
+
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
 }
 
 export function getSession(id: number, db: AnchorDB): Promise<SessionRow | undefined> {

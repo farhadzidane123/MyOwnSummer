@@ -3,10 +3,10 @@
  * Demo Mode swaps an empty Day-1 dataset for the seeded 14-day history.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addSession,
-  clearSessions,
+  clearDemoSessions,
   getMeta,
   getSessions,
   openDB,
@@ -25,6 +25,9 @@ export function useAnchorStore() {
   const [db, setDb] = useState<AnchorDB | null>(null);
   const [rows, setRows] = useState<SessionRow[]>([]);
   const [demoState, setDemoState] = useState<DemoState>('off');
+  /** True while a Demo Mode toggle is writing/clearing rows (double-tap guard). */
+  const [demoBusy, setDemoBusy] = useState(false);
+  const demoBusyRef = useRef(false);
 
   // Open the DB once.
   useEffect(() => {
@@ -56,16 +59,25 @@ export function useAnchorStore() {
 
   const setDemo = useCallback(
     async (next: DemoState) => {
-      if (!db) return;
-      await clearSessions(db);
-      if (next === 'day14') {
-        // Seed the simulated history as real rows so live taps update metrics.
-        for (const row of generateDemoHistory()) {
-          await addSession(db, { ...row, taskText: row.taskText });
+      if (!db || demoBusyRef.current) return;
+      demoBusyRef.current = true;
+      setDemoBusy(true);
+      try {
+        // Delete ONLY simulated rows — real user history survives the toggle.
+        await clearDemoSessions(db);
+        if (next === 'day14') {
+          // Seed the simulated history as flagged rows so live taps update
+          // metrics and a later toggle removes just these rows again.
+          for (const row of generateDemoHistory()) {
+            await addSession(db, { ...row, simulated: true });
+          }
         }
+        await setMeta(db, DEMO_KEY, next);
+        await refresh(db);
+      } finally {
+        demoBusyRef.current = false;
+        setDemoBusy(false);
       }
-      await setMeta(db, DEMO_KEY, next);
-      await refresh(db);
     },
     [db, refresh],
   );
@@ -96,6 +108,7 @@ export function useAnchorStore() {
     rows,
     profile,
     demoState,
+    demoBusy,
     setDemo,
     addRow,
     updateRow,
