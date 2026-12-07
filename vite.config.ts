@@ -7,10 +7,11 @@ export default defineConfig({
   server: {
     host: true, // allow phone on same network to reach dev server for early testing
     proxy: {
-      // Dev proxy: /api/* hits the Cloudflare Pages Function locally.
-      // Run `wrangler pages dev` (serving dist/ + functions/) on port 8788.
+      // Optional UI-only dev convenience: proxy /api to a separately
+      // running `vercel dev` instance. The normal full-stack command is
+      // `npm run dev:full` (vercel dev serves UI + /api together on :3000).
       '/api': {
-        target: process.env.ANCHOR_DEV_API ?? 'http://localhost:8788',
+        target: process.env.ANCHOR_DEV_API ?? 'http://localhost:3000',
         changeOrigin: true,
       },
     },
