@@ -1,7 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { useAnchorStore, type DemoState } from './store';
 import {
+  ActiveSessionBanner,
+  ActiveTaskDialog,
   CheckinScreen,
   OutcomeScreen,
   ProjectScreen,
@@ -19,6 +21,7 @@ import {
   ProfileMetrics,
 } from './ui/common';
 import { inspectPayload } from './llm/breakdown';
+import { remainingMs } from './timer';
 import type { OutboundPayload } from './privacy/masking';
 
 export default function App(): JSX.Element {
@@ -27,6 +30,7 @@ export default function App(): JSX.Element {
     rows,
     projects,
     tasks,
+    activeSession,
     demoState,
     demoBusy,
     storageError,
@@ -36,10 +40,36 @@ export default function App(): JSX.Element {
     createProject,
     createTask,
     setTaskDone,
+    saveActiveSession,
+    setSessionHeld,
+    clearSession,
   } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
-  const flow = useAnchorFlow(profile, addRow, updateRow, rows);
+  /** Show the keep-running/hold dialog when leaving an active timer. */
+  const [homeDialog, setHomeDialog] = useState(false);
+  const flow = useAnchorFlow(profile, addRow, updateRow, rows, {
+    save: saveActiveSession,
+    clear: clearSession,
+    active: activeSession,
+  });
+
+  /** Persisted session exists but the in-memory flow is at check-in (fresh
+   *  load): keep the banner ready to restore on tap. */
+  useEffect(() => {
+    if (activeSession && flow.screen.name === 'checkin' && !flow.homeView) {
+      flow.setPendingResume(activeSession);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSession]);
+
+  const goHomeFromFlow = useCallback(() => {
+    if (flow.screen.name === 'timer') {
+      setHomeDialog(true); // ask: keep running or hold?
+    } else {
+      flow.goHome(false);
+    }
+  }, [flow]);
 
   /** Submitting from the task screen also files the task under the chosen
    *  project (if any) before breaking it down. */
@@ -73,6 +103,34 @@ export default function App(): JSX.Element {
     });
   }, [demoBusy, demoState, setDemo, flow]);
 
+  /** The banner's active session: the persisted one wins (it is refreshed
+   *  when goHome persists the in-memory timer). */
+  const bannerSession =
+    flow.homeView && flow.screen.name === 'timer' && !activeSession
+      ? {
+          taskText: flow.screen.taskText,
+          endTimestamp: flow.screen.endTimestamp,
+          held: false,
+        }
+      : activeSession;
+  /** Resume semantics: in-memory flow state wins when the timer screen is
+   *  live under the overlay; otherwise restore the persisted record. */
+  const resumeFromBanner = useCallback(() => {
+    if (flow.homeView && flow.screen.name === 'timer') {
+      flow.resumeFlow(); // flow state was never reset
+    } else if (activeSession) {
+      flow.restoreActive(activeSession);
+      flow.resumeFlow();
+    }
+  }, [flow, activeSession]);
+  const abandonFromBanner = useCallback(() => {
+    void clearSession();
+    flow.abandonActive();
+  }, [flow, clearSession]);
+  const showBanner =
+    bannerSession !== null &&
+    (flow.homeView || (flow.screen.name === 'checkin' && activeSession !== null));
+
   const openInspector = useCallback(() => {
     // 3.2: show the REAL task text (draft or active task), not a placeholder.
     const taskText =
@@ -103,6 +161,8 @@ export default function App(): JSX.Element {
         onInspect={openInspector}
         onBack={flow.goBack}
         canGoBack={flow.canGoBack}
+        onHome={goHomeFromFlow}
+        canGoHome={!flow.homeView && flow.screen.name !== 'checkin' && flow.screen.name !== 'wrapup'}
       />
       {storageError && (
         <div className="mx-4 mt-3 rounded-xl border border-coral bg-coral/10 p-3 text-sm text-ink">
@@ -112,7 +172,49 @@ export default function App(): JSX.Element {
         </div>
       )}
       <main className="flex-1">
-        {flow.screen.name === 'checkin' && (
+        {/* Home overlay: the flow state is preserved underneath; the banner
+            offers Resume back into it (or a persisted-session restore). */}
+        {flow.homeView ? (
+          <>
+            {showBanner && bannerSession && (
+              <ActiveSessionBanner
+                taskText={bannerSession.taskText}
+                endTimestamp={bannerSession.endTimestamp}
+                held={bannerSession.held ?? false}
+                onResume={resumeFromBanner}
+                onAbandon={abandonFromBanner}
+              />
+            )}
+            <CheckinScreen
+              onPick={flow.pickEnergy}
+              onStartTask={flow.startTaskText}
+              onOpenProject={(projectId) => flow.setScreenProject(projectId)}
+              rows={rows}
+              projects={projects}
+              tasks={tasks}
+              demoState={demoState}
+            />
+          </>
+        ) : flow.screen.name === 'checkin' && activeSession ? (
+          <>
+            <ActiveSessionBanner
+              taskText={activeSession.taskText}
+              endTimestamp={activeSession.endTimestamp}
+              held={activeSession.held}
+              onResume={resumeFromBanner}
+              onAbandon={abandonFromBanner}
+            />
+            <CheckinScreen
+              onPick={flow.pickEnergy}
+              onStartTask={flow.startTaskText}
+              onOpenProject={(projectId) => flow.setScreenProject(projectId)}
+              rows={rows}
+              projects={projects}
+              tasks={tasks}
+              demoState={demoState}
+            />
+          </>
+        ) : flow.screen.name === 'checkin' ? (
           <CheckinScreen
             onPick={flow.pickEnergy}
             onStartTask={flow.startTaskText}
@@ -122,7 +224,7 @@ export default function App(): JSX.Element {
             tasks={tasks}
             demoState={demoState}
           />
-        )}
+        ) : null}
         {flow.screen.name === 'task' && (
           <TaskScreen
             energy={flow.energy}
@@ -186,6 +288,22 @@ export default function App(): JSX.Element {
         {flow.screen.name !== 'timer' && <ProfileMetrics profile={profile} />}
       </footer>
       <PrivacyInspectorModal payload={inspecting} onClose={() => setInspecting(null)} />
+      {homeDialog && flow.screen.name === 'timer' && (
+        <ActiveTaskDialog
+          taskText={flow.screen.taskText}
+          remainingMs={remainingMs(flow.screen.endTimestamp)}
+          onKeepRunning={() => {
+            setHomeDialog(false);
+            flow.goHome(false);
+          }}
+          onHold={() => {
+            setHomeDialog(false);
+            flow.goHome(true);
+            void setSessionHeld(true);
+          }}
+          onCancel={() => setHomeDialog(false)}
+        />
+      )}
     </div>
   );
 }

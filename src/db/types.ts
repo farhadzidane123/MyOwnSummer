@@ -42,6 +42,29 @@ export interface TaskRow {
   status: 'open' | 'done';
 }
 
+/** The in-flight timer state (v4), persisted to survive going home or
+ *  closing the app. The timer stays wall-clock-accurate across resume
+ *  because endTimestamp is absolute. */
+export interface ActiveSessionRow {
+  /** Fixed key 'current' — a single record per device. */
+  key: string;
+  taskText: string;
+  /** Breakdown steps (already de-masked, display-ready). */
+  steps: Array<{ text: string; estimatedMinutes: number }>;
+  /** 0-based index of the running step. */
+  stepIndex: number;
+  /** Absolute epoch-ms when the timer ends (timer.ts computes from this). */
+  endTimestamp: number;
+  /** Epoch ms when the step session started (stall window + actualMinutes). */
+  startedAt: number;
+  /** Breakdown source. */
+  source: 'llm' | 'fallback';
+  /** True when the user chose "Put it on hold" (timer intent suspended). */
+  held: boolean;
+  /** Next step index for the steps rail (completed prefix). */
+  nextStepIndex: number;
+}
+
 /** One focus session on one step of one task. This row *is* the diary. */
 export interface SessionRow {
   /** Auto-increment key from IndexedDB. */

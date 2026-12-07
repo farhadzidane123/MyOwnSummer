@@ -8,17 +8,20 @@ import {
   addSession,
   addProject,
   addTask,
+  clearActiveSession,
   clearDemoSessions,
+  getActiveSession,
   getMeta,
   getProjects,
   getSessions,
   getTasks,
   openDB,
+  putActiveSession,
   putSession,
   setMeta,
   updateTaskStatus,
 } from './db/schema';
-import type { AnchorDB, ProjectRow, SessionRow, TaskRow } from './db/schema';
+import type { AnchorDB, ActiveSessionRow, ProjectRow, SessionRow, TaskRow } from './db/schema';
 import { computeBehavioralProfile } from './profile/behavioralProfile';
 import { generateDemoHistory } from './demo/seed';
 
@@ -31,6 +34,8 @@ export function useAnchorStore() {
   const [rows, setRows] = useState<SessionRow[]>([]);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
+  /** In-flight timer state (v4): null when no task is running or held. */
+  const [activeSession, setActiveSession] = useState<ActiveSessionRow | null>(null);
   const [demoState, setDemoState] = useState<DemoState>('off');
   /** True when IndexedDB failed to open — writes would silently drop. */
   const [storageError, setStorageError] = useState(false);
@@ -65,6 +70,7 @@ export function useAnchorStore() {
       setRows(await getSessions(db));
       setProjects(await getProjects(db));
       setTasks(await getTasks(db));
+      setActiveSession((await getActiveSession(db)) ?? null);
     },
     [],
   );
@@ -151,6 +157,37 @@ export function useAnchorStore() {
     [db, refresh],
   );
 
+  /** Persist the in-flight timer state (called when a step starts or is
+   *  held). Wall-clock endTimestamp makes the record resume-accurate. */
+  const saveActiveSession = useCallback(
+    async (row: ActiveSessionRow): Promise<void> => {
+      if (!db) return;
+      await putActiveSession(db, row);
+      setActiveSession(row);
+    },
+    [db],
+  );
+
+  /** Toggle the held flag (kept running vs put on hold). */
+  const setSessionHeld = useCallback(
+    async (held: boolean): Promise<void> => {
+      if (!db) return;
+      const current = await getActiveSession(db);
+      if (!current) return;
+      const next = { ...current, held };
+      await putActiveSession(db, next);
+      setActiveSession(next);
+    },
+    [db],
+  );
+
+  /** Clear the active session (step finished, task abandoned, or reset). */
+  const clearSession = useCallback(async (): Promise<void> => {
+    if (!db) return;
+    await clearActiveSession(db);
+    setActiveSession(null);
+  }, [db]);
+
   const profile = useMemo(() => computeBehavioralProfile(rows), [rows]);
 
   return {
@@ -158,6 +195,7 @@ export function useAnchorStore() {
     rows,
     projects,
     tasks,
+    activeSession,
     profile,
     demoState,
     demoBusy,
@@ -168,6 +206,9 @@ export function useAnchorStore() {
     createProject,
     createTask,
     setTaskDone,
+    saveActiveSession,
+    setSessionHeld,
+    clearSession,
     refresh: () => refresh(db),
   };
 }

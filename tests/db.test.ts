@@ -16,10 +16,13 @@ import {
   addProject,
   addSession,
   addTask,
+  clearActiveSession,
+  getActiveSession,
   getProjects,
   getSessions,
   getTasks,
   openDB,
+  putActiveSession,
   putSession,
   updateTaskStatus,
   type AnchorDB,
@@ -34,7 +37,12 @@ beforeEach(async () => {
 
 afterEach(async () => {
   db.close();
-  indexedDB.deleteDatabase(DB_NAME);
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase(DB_NAME);
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  });
 });
 
 describe('v3 projects & tasks stores', () => {
@@ -68,13 +76,38 @@ describe('v3 projects & tasks stores', () => {
     await expect(updateTaskStatus(db, 999, 'done')).resolves.toBeUndefined();
   });
 
-  it('exposes version 3', () => {
-    expect(DB_VERSION).toBe(3);
+  it('exposes version 4', () => {
+    expect(DB_VERSION).toBe(4);
   });
 });
 
-describe('v2 -> v3 migration', () => {
-  it('creates project/task stores on an existing v2 database with sessions intact', async () => {
+describe('v4 activeSession store', () => {
+  it('round-trips the in-flight timer state and clears it', async () => {
+    expect(await getActiveSession(db)).toBeUndefined();
+    const row = {
+      key: 'current',
+      taskText: 'write essay',
+      steps: [{ text: 'open the doc', estimatedMinutes: 2 }],
+      stepIndex: 0,
+      endTimestamp: Date.now() + 120_000,
+      startedAt: Date.now(),
+      source: 'fallback' as const,
+      held: false,
+      nextStepIndex: 0,
+    };
+    await putActiveSession(db, row);
+    const stored = await getActiveSession(db);
+    expect(stored?.taskText).toBe('write essay');
+    expect(stored?.endTimestamp).toBe(row.endTimestamp);
+    expect(stored?.steps).toEqual(row.steps);
+
+    await clearActiveSession(db);
+    expect(await getActiveSession(db)).toBeUndefined();
+  });
+});
+
+describe('v2 -> v4 migration', () => {
+  it('creates project/task/activeSession stores on an existing v2 database with sessions intact', async () => {
     // Build a v2-shaped database: sessions + meta stores, no projects/tasks.
     db.close();
     await new Promise<void>((resolve) => {
@@ -111,9 +144,9 @@ describe('v2 -> v3 migration', () => {
       req.onerror = () => reject(req.error);
     });
 
-    // Reopen at v3: onupgradeneeded runs the migration.
+    // Reopen at v4: onupgradeneeded runs the full migration chain.
     const upgraded = await openDB();
-    expect(upgraded.version).toBe(3);
+    expect(upgraded.version).toBe(4);
 
     // Legacy data survived.
     const sessions = await getSessions(upgraded);
@@ -128,6 +161,19 @@ describe('v2 -> v3 migration', () => {
       status: 'open',
     });
     expect((await getTasks(upgraded))[0]?.id).toBe(task.id);
+    // v4 store is usable too.
+    await putActiveSession(upgraded, {
+      key: 'current',
+      taskText: 'new task',
+      steps: [],
+      stepIndex: 0,
+      endTimestamp: Date.now() + 60_000,
+      startedAt: Date.now(),
+      source: 'fallback',
+      held: false,
+      nextStepIndex: 0,
+    });
+    expect((await getActiveSession(upgraded))?.taskText).toBe('new task');
     upgraded.close();
   });
 });

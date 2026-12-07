@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
-import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow } from '../db/schema';
+import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow, ActiveSessionRow } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
 import { TodayStats, WeekStrip, greetingFor } from './common';
@@ -11,7 +11,7 @@ export type Screen =
   | { name: 'checkin' }
   | { name: 'task' }
   | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback'; nextStepIndex: number }
-  | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
+  | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[]; nextStepIndex?: number }
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
   | { name: 'summary'; taskText: string; totalMinutes: number; stepsDone: number; stepCount: number; rescuedCount: number }
   | { name: 'wrapup' }
@@ -690,6 +690,103 @@ export function WrapupScreen({ onComeBack }: { onComeBack: () => void }): JSX.El
   );
 }
 
+/** Dialog shown when leaving an active timer for home: does the timer keep
+ *  counting (hyperfocus-friendly) or pause intent until resumed? */
+export function ActiveTaskDialog({
+  taskText,
+  remainingMs,
+  onKeepRunning,
+  onHold,
+  onCancel,
+}: {
+  taskText: string;
+  remainingMs: number;
+  onKeepRunning: () => void;
+  onHold: () => void;
+  onCancel: () => void;
+}): JSX.Element {
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 p-4 sm:items-center">
+      <div className="w-full max-w-sm rounded-2xl bg-cloud p-5">
+        <h2 className="text-lg font-semibold text-ink">A timer is running</h2>
+        <p className="mt-1 text-sm text-coolslate">
+          {formatRemaining(remainingMs)} left on “{taskText}”. Keep it going while you browse, or
+          put it on hold?
+        </p>
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            onClick={onKeepRunning}
+            className="w-full rounded-xl bg-teal px-4 py-3 text-base font-semibold text-cloud"
+          >
+            Keep the task running
+          </button>
+          <button
+            type="button"
+            onClick={onHold}
+            className="w-full rounded-xl bg-mist px-4 py-3 text-base font-medium text-ink active:bg-ice"
+          >
+            Put it on hold
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-full py-1 text-sm text-coolslate underline-offset-4 hover:underline"
+          >
+            Stay on this step
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Slim banner on the home screen while a task runs or is held. */
+export function ActiveSessionBanner({
+  taskText,
+  endTimestamp,
+  held,
+  onResume,
+  onAbandon,
+}: {
+  taskText: string;
+  endTimestamp: number;
+  held: boolean;
+  onResume: () => void;
+  onAbandon: () => void;
+}): JSX.Element {
+  const { remainingMs } = useTimestampTimer(held ? null : endTimestamp);
+  return (
+    <div className="mt-4 flex items-center gap-3 rounded-2xl bg-teal/10 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium text-ink">{taskText}</div>
+        <div className="text-xs text-teal">
+          {held
+            ? 'On hold'
+            : remainingMs > 0
+              ? `${formatRemaining(remainingMs)} left`
+              : 'Time is up — wrap it up when ready'}
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={onResume}
+        className="rounded-xl bg-teal px-4 py-2 text-sm font-semibold text-cloud"
+      >
+        Resume
+      </button>
+      <button
+        type="button"
+        onClick={onAbandon}
+        aria-label="Abandon task"
+        className="rounded-xl px-2 py-2 text-sm text-coolslate hover:text-coral"
+      >
+        ✕
+      </button>
+    </div>
+  );
+}
+
 export function ProjectScreen({
   screen,
   project,
@@ -781,6 +878,12 @@ export function useAnchorFlow(
   updateRow: (r: SessionRow) => Promise<void>,
   /** All stored rows, for the end-of-task summary (total minutes etc.). */
   rows: SessionRow[] = [],
+  /** Persist/clear the in-flight timer state (home navigation, v4). */
+  persistence?: {
+    save: (row: ActiveSessionRow) => Promise<void>;
+    clear: () => Promise<void>;
+    active: ActiveSessionRow | null;
+  },
 ) {
   const [screen, setScreen] = useState<Screen>({ name: 'checkin' });
   const [energy, setEnergy] = useState<EnergyLevel>('medium');
@@ -788,6 +891,12 @@ export function useAnchorFlow(
   const [rescueUsed, setRescueUsed] = useState(false);
   /** Draft of the task the user is typing (lifted so the inspector can show it). */
   const [taskDraft, setTaskDraft] = useState('');
+  /** True when the home screen overlays the flow WITHOUT resetting it. The
+   *  underlying screen state (timer etc.) is preserved for instant resume. */
+  const [homeView, setHomeView] = useState(false);
+  /** Deferred-resume payload when restoring from a persisted held/running
+   *  session after a reload (no in-memory flow state to return to). */
+  const [pendingResume, setPendingResume] = useState<ActiveSessionRow | null>(null);
   const stallStartRef = useRef<number | null>(null);
   /** Id of the partial session row written when "I'm Stuck" fires; updated at outcome. */
   const stalledRowRef = useRef<SessionRow | null>(null);
@@ -871,6 +980,18 @@ export function useAnchorFlow(
           ? Math.max(0.5, step.estimatedMinutes * profile.timeEstimationMultiplier)
           : 5;
         const endTimestamp = startedAt + estimated * 60_000;
+        // v4: persist the in-flight state so Home/reload can offer resume.
+        persistence?.save({
+          key: 'current',
+          taskText: prev.taskText,
+          steps: prev.steps,
+          stepIndex,
+          endTimestamp,
+          startedAt,
+          source: prev.source,
+          held: false,
+          nextStepIndex: prev.nextStepIndex,
+        });
         return {
           ...prev,
           name: 'timer',
@@ -880,10 +1001,11 @@ export function useAnchorFlow(
           timerEstimatedMinutes: Math.round(estimated),
           stallSeconds: 0,
           stallReasons: [],
+          nextStepIndex: prev.nextStepIndex,
         };
       });
     },
-    [profile.timeEstimationMultiplier],
+    [profile.timeEstimationMultiplier, persistence],
   );
 
   const stuck = useCallback(
@@ -1012,6 +1134,8 @@ export function useAnchorFlow(
         pendingStallRowRef.current = null;
         originalEstimateRef.current = null;
         setRescueUsed(false);
+        // v4: the step resolved — the persisted in-flight timer is stale.
+        void persistence?.clear();
 
         // 1.9: after a done/partly-done step, advance to the next step of the
         // SAME task — the one-task-at-a-time loop — instead of restarting.
@@ -1059,7 +1183,7 @@ export function useAnchorFlow(
         loggingRef.current = false;
       }
     },
-    [screen, energy, addRow, updateRow, rescueUsed, rows],
+    [screen, energy, addRow, updateRow, rescueUsed, rows, persistence],
   );
 
   const finishStep = useCallback(
@@ -1120,6 +1244,7 @@ export function useAnchorFlow(
     setRescueUsed(false);
     setStreaming(false);
     setTaskDraft('');
+    setHomeView(false);
     setScreen({ name: 'checkin' });
   }, []);
 
@@ -1164,6 +1289,65 @@ export function useAnchorFlow(
     });
   }, []);
 
+  /** Go to the home screen WITHOUT resetting the flow — the screen state
+   *  (timer etc.) survives in memory; the banner offers Resume. While a
+   *  timer is active the caller first shows the keep-running/hold dialog. */
+  const goHome = useCallback((hold: boolean) => {
+    setHomeView(true);
+    if (screen.name === 'timer' && persistence) {
+      void persistence.save({
+        key: 'current',
+        taskText: screen.taskText,
+        steps: screen.steps,
+        stepIndex: screen.stepIndex,
+        endTimestamp: screen.endTimestamp,
+        startedAt: screen.startedAt,
+        source: screen.source,
+        held: hold,
+        nextStepIndex: screen.nextStepIndex ?? screen.stepIndex,
+      });
+    }
+  }, [screen, persistence]);
+
+  /** Leave the home overlay: back to the preserved flow state. */
+  const resumeFlow = useCallback(() => {
+    setHomeView(false);
+  }, []);
+
+  /** Restore a persisted active session into the flow (reload or app
+   *  re-entry). The absolute endTimestamp keeps the timer wall-clock
+   *  accurate; timer.ts already derives remaining time from it. */
+  const restoreActive = useCallback(
+    (row: ActiveSessionRow) => {
+      setPendingResume(null);
+      setHomeView(true);
+      setScreen({
+        name: 'timer',
+        taskText: row.taskText,
+        steps: row.steps,
+        stepIndex: row.stepIndex,
+        endTimestamp: row.endTimestamp,
+        startedAt: row.startedAt,
+        timerEstimatedMinutes:
+          row.steps[row.stepIndex]?.estimatedMinutes ?? 5,
+        source: row.source,
+        stallSeconds: 0,
+        stallReasons: [],
+        // Preserve the completed-prefix for the steps rail on goBack.
+        nextStepIndex: row.nextStepIndex,
+      } as Screen);
+    },
+    [],
+  );
+
+  /** Abandon a persisted active session from the home banner. */
+  const abandonActive = useCallback(() => {
+    void persistence?.clear();
+    setPendingResume(null);
+    setHomeView(false);
+    resetFlow();
+  }, [persistence]);
+
   return {
     screen,
     energy,
@@ -1179,6 +1363,13 @@ export function useAnchorFlow(
     logOutcome,
     goBack,
     canGoBack: screen.name !== 'checkin',
+    goHome,
+    resumeFlow,
+    restoreActive,
+    abandonActive,
+    homeView,
+    pendingResume,
+    setPendingResume,
     setScreenTask,
     setScreenWrapup,
     setScreenProject,

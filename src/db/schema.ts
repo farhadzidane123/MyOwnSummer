@@ -7,20 +7,22 @@
 // Core enums (persisted as plain strings in IndexedDB)
 // ---------------------------------------------------------------------------
 
-import type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, ProjectRow, TaskRow } from './types';
-export type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, ProjectRow, TaskRow };
+import type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, ProjectRow, TaskRow, ActiveSessionRow } from './types';
+export type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, ProjectRow, TaskRow, ActiveSessionRow };
 
 // ---------------------------------------------------------------------------
 // Database definition
 // ---------------------------------------------------------------------------
 
 export const DB_NAME = 'anchor-db';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
 export const STORE_SESSIONS = 'sessions';
 export const STORE_META = 'meta';
 export const STORE_PROJECTS = 'projects';
 export const STORE_TASKS = 'tasks';
+/** v4: single-record store holding the in-flight timer state. */
+export const STORE_ACTIVE = 'activeSession';
 
 export interface AnchorDB extends IDBDatabase {
   // structural marker so the OpenDB result is contextually typed
@@ -70,6 +72,11 @@ export function openDB(): Promise<AnchorDB> {
         // Open tasks per project is the hot query on the home screen.
         store.createIndex('projectsId', 'projectsId');
         store.createIndex('status', 'status');
+      }
+      // v4: active-session store for the running/held timer. Single record
+      // under a fixed key; works on fresh installs and upgrades alike.
+      if (!db.objectStoreNames.contains(STORE_ACTIVE)) {
+        db.createObjectStore(STORE_ACTIVE, { keyPath: 'key' });
       }
     };
     req.onsuccess = () => resolve(req.result as AnchorDB);
@@ -249,4 +256,25 @@ export async function updateTaskStatus(
   await tx<unknown>(db, STORE_TASKS, 'readwrite', (s) =>
     s.put({ ...row, status }) as unknown as IDBRequest<unknown>,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Active session (v4) — the in-flight timer state
+// ---------------------------------------------------------------------------
+
+/** Fixed key: one active session per device. */
+export const ACTIVE_SESSION_KEY = 'current';
+
+export function getActiveSession(db: AnchorDB): Promise<ActiveSessionRow | undefined> {
+  return tx<ActiveSessionRow | undefined>(db, STORE_ACTIVE, 'readonly', (s) =>
+    s.get(ACTIVE_SESSION_KEY),
+  );
+}
+
+export function putActiveSession(db: AnchorDB, row: ActiveSessionRow): Promise<IDBValidKey> {
+  return tx<IDBValidKey>(db, STORE_ACTIVE, 'readwrite', (s) => s.put(row));
+}
+
+export function clearActiveSession(db: AnchorDB): Promise<undefined> {
+  return tx<undefined>(db, STORE_ACTIVE, 'readwrite', (s) => s.clear());
 }

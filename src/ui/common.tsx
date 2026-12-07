@@ -68,6 +68,8 @@ export function Header({
   onInspect,
   onBack,
   canGoBack,
+  onHome,
+  canGoHome,
 }: {
   demoState: DemoState;
   demoBusy: boolean;
@@ -76,6 +78,9 @@ export function Header({
   /** Step back one screen in the flow (e.g. wrong energy picked). */
   onBack: () => void;
   canGoBack: boolean;
+  /** Jump to home; an active timer first asks keep-running/hold. */
+  onHome: () => void;
+  canGoHome: boolean;
 }): JSX.Element {
   return (
     <header className="flex items-center justify-between gap-2 px-4 pt-4">
@@ -88,6 +93,16 @@ export function Header({
             className="flex h-8 w-8 items-center justify-center rounded-full bg-cloud text-ink"
           >
             ←
+          </button>
+        )}
+        {canGoHome && (
+          <button
+            type="button"
+            onClick={onHome}
+            aria-label="Home"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-cloud text-ink"
+          >
+            ⌂
           </button>
         )}
         <span className="text-lg font-bold tracking-tight">⚓ Anchor</span>
