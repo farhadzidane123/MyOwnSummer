@@ -1289,6 +1289,7 @@ export function ProjectScreen({
   onBack,
   onNotesChange,
   onPromoteNote,
+  onDeleteProject,
 }: {
   screen: Extract<Screen, { name: 'project' }>;
   project: ProjectRow | undefined;
@@ -1300,9 +1301,14 @@ export function ProjectScreen({
   onNotesChange: (notes: string) => void;
   /** Promote a note line to an open task in this project. */
   onPromoteNote: (title: string) => void;
+  /** Delete the project and its tasks (after in-UI confirmation).
+   *  The caller navigates home; session history is preserved. */
+  onDeleteProject: (projectId: number) => void;
 }): JSX.Element {
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState('');
+  /** Delete confirmation: the button is destructive, so it asks first. */
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const groupTasks = tasks
     .filter((t) => t.projectsId === screen.projectId)
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -1347,6 +1353,45 @@ export function ProjectScreen({
         {groupTasks.length} task{groupTasks.length === 1 ? '' : 's'} · {doneCount} done ·{' '}
         {totalMinutes} min focused
       </p>
+
+      {/* Delete: destructive, so a two-step inline confirm replaces the
+          button row. Sessions (history) are NOT deleted. */}
+      <div className="mt-3">
+        {!confirmingDelete ? (
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(true)}
+            className="text-xs text-coolslate underline-offset-4 hover:text-coral hover:underline"
+          >
+            Delete project
+          </button>
+        ) : (
+          <div className="rounded-xl border border-coral/30 bg-coral/5 p-3">
+            <p className="text-sm text-ink">
+              Delete “{project?.name}” and its {groupTasks.length} task
+              {groupTasks.length === 1 ? '' : 's'}? Your focused-time history stays.
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (project?.id !== undefined) onDeleteProject(project.id);
+                }}
+                className="rounded-xl bg-coral px-4 py-1.5 text-sm font-semibold text-cloud"
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(false)}
+                className="rounded-xl bg-mist px-4 py-1.5 text-sm text-coolslate"
+              >
+                Keep it
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Notes: plain textarea, minimal markdown rendered when saved.
           Line breaks kept, `#` lines bold, `- ` lines become checklist. */}

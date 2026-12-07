@@ -10,6 +10,7 @@ import {
   addTask,
   clearActiveSession,
   clearDemoSessions,
+  deleteProject,
   getActiveSession,
   getMeta,
   getProjects,
@@ -168,6 +169,16 @@ export function useAnchorStore() {
     [db, refresh],
   );
 
+  /** Delete a project and its tasks; session history is preserved. */
+  const removeProject = useCallback(
+    async (projectId: number): Promise<void> => {
+      if (!db) return;
+      await deleteProject(db, projectId);
+      await refresh(db);
+    },
+    [db, refresh],
+  );
+
   /** Persist the in-flight timer state (called when a step starts or is
    *  held). Wall-clock endTimestamp makes the record resume-accurate. */
   const saveActiveSession = useCallback(
@@ -218,6 +229,7 @@ export function useAnchorStore() {
     createTask,
     setTaskDone,
     updateNotes,
+    removeProject,
     saveActiveSession,
     setSessionHeld,
     clearSession,

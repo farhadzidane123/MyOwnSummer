@@ -247,6 +247,26 @@ export async function updateProjectNotes(
   );
 }
 
+/** Delete a project and its tasks. Session rows are history — they stay
+ *  untouched, so past focus time remains in the day view and profile
+ *  stats even after the project is gone. */
+export async function deleteProject(db: AnchorDB, id: number): Promise<void> {
+  const allTasks = await getTasks(db);
+  const projectTasks = allTasks.filter((t) => t.projectsId === id);
+  await Promise.all([
+    tx<unknown>(db, STORE_PROJECTS, 'readwrite', (s) =>
+      s.delete(id) as unknown as IDBRequest<unknown>,
+    ),
+    ...projectTasks.map((t) =>
+      t.id === undefined
+        ? Promise.resolve()
+        : tx<unknown>(db, STORE_TASKS, 'readwrite', (s) =>
+            s.delete(t.id as number) as unknown as IDBRequest<unknown>,
+          ),
+    ),
+  ]);
+}
+
 export function getTasks(db: AnchorDB): Promise<TaskRow[]> {
   return txAll<TaskRow>(db, STORE_TASKS, (s) => s.getAll() as IDBRequest<TaskRow[]>);
 }

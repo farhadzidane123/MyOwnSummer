@@ -14,6 +14,7 @@ import {
   DB_NAME,
   DB_VERSION,
   addProject,
+  deleteProject,
   addSession,
   addTask,
   clearActiveSession,
@@ -241,3 +242,28 @@ describe('putSession', () => {
   });
 });
 
+
+describe('deleteProject', () => {
+  it('removes the project and only its tasks; sessions survive', async () => {
+    const keep = await addProject(db, 'Keep me');
+    const drop = await addProject(db, 'Delete me');
+    await addTask(db, { projectsId: drop.id!, title: 'doomed task', status: 'open' });
+    await addTask(db, { projectsId: keep.id!, title: 'survivor task', status: 'open' });
+    const session = await addSession(db, rowWithUndefinedId({ taskText: 'doomed task' }));
+
+    await deleteProject(db, drop.id!);
+
+    const projects = await getProjects(db);
+    expect(projects.map((p) => p.name)).toEqual(['Keep me']);
+    const tasks = await getTasks(db);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.title).toBe('survivor task');
+    // History is not deleted with the project.
+    const sessions = await getSessions(db);
+    expect(sessions.some((r) => r.id === session.id)).toBe(true);
+  });
+
+  it('is a no-op for a missing project id', async () => {
+    await expect(deleteProject(db, 9999)).resolves.toBeUndefined();
+  });
+});

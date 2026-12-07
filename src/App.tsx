@@ -48,6 +48,7 @@ export default function App(): JSX.Element {
     createTask,
     setTaskDone,
     updateNotes,
+    removeProject,
     saveActiveSession,
     setSessionHeld,
     clearSession,
@@ -302,6 +303,11 @@ export default function App(): JSX.Element {
             onPromoteNote={(title) => {
               const pid = (flow.screen as { projectId: number }).projectId;
               void createTask({ projectsId: pid, title, status: 'open' });
+            }}
+            onDeleteProject={(projectId) => {
+              void removeProject(projectId);
+              // The screen's project is gone; land back on home.
+              flow.goBack();
             }}
           />
         )}
