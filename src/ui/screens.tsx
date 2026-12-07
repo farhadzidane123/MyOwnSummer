@@ -300,9 +300,25 @@ export function CheckinScreen({
     onAssignProject(taskText, project);
   };
   // ALL tasks (open + done) feed the aggregate; only open ones are tappable.
-  const projectsWithTasks = projects
+  // "Inbox" is the internal parking lot for project-less tasks — it is not
+  // a user-facing project, so it gets no card; its tasks surface here.
+  const visibleProjects = projects.filter((p) => p.name !== 'Inbox');
+  const projectsWithTasks = visibleProjects
     .map((p) => ({ project: p, tasks: tasks.filter((t) => t.projectsId === p.id) }))
     .filter((g) => g.tasks.length > 0);
+  // Open tasks NOT already tappable in a project card below — those chips
+  // cover their own tasks, so this section catches the rest (Inbox tasks
+  // and any card-less project's tasks). Most recent first, capped so an
+  // overdue pile-up never becomes a wall.
+  const visibleProjectIds = new Set(visibleProjects.map((p) => p.id));
+  const unfinishedTasks = tasks
+    .filter(
+      (t) =>
+        t.status === 'open' &&
+        (t.projectsId === null || !visibleProjectIds.has(t.projectsId)),
+    )
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 5);
   const canSend = draft.trim().length > 0;
   return (
     <div className="px-4 py-6">
@@ -319,6 +335,29 @@ export function CheckinScreen({
         </div>
       </div>
       <WeekStrip rows={rows} onPickDay={onPickDay} />
+      {/* Unfinished tasks: open tasks not already shown inside a project
+          card below, most recent first. One tap jumps straight into the
+          task's breakdown. */}
+      {unfinishedTasks.length > 0 && (
+        <>
+          <h2 className="mt-8 text-lg font-semibold">Unfinished tasks</h2>
+          <div className="mt-3 space-y-2">
+            {unfinishedTasks.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onStartTask(t.title)}
+                className="flex w-full items-center justify-between rounded-2xl bg-cloud px-4 py-3 text-left hover:bg-ice"
+              >
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                  {t.title}
+                </span>
+                <span className="ml-3 shrink-0 text-xs text-teal">Continue →</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {projectsWithTasks.length > 0 && (
         <>
           <h2 className="mt-8 text-lg font-semibold">Your projects</h2>
@@ -560,7 +599,9 @@ export function CheckinScreen({
                     detect from the message
                   </span>
                 </button>
-                {projects.map((p) => (
+                {projects
+                  .filter((p) => p.name !== 'Inbox')
+                  .map((p) => (
                   <button
                     key={p.id}
                     type="button"

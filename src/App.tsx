@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { useAnchorStore, type DemoState } from './store';
 import {
@@ -71,6 +71,21 @@ export default function App(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSession]);
 
+  /** "Inbox": the parking-lot project for tasks started without a project.
+   *  It feeds the home screen's Unfinished tasks section so a task left
+   *  mid-flow can always be resumed. Created lazily once the DB is open
+   *  (createProject no-ops before that, so the guard resets). */
+  const inboxProject = projects.find((p) => p.name === 'Inbox') ?? null;
+  useEffect(() => {
+    if (inboxProject || storageError) return;
+    if (tasks.length > 0 || projects.length > 0) {
+      // DB is readable and Inbox is still absent among real projects —
+      // create it once.
+      void createProject('Inbox');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboxProject, projects.length, tasks.length, storageError]);
+
   const goHomeFromFlow = useCallback(() => {
     if (flow.screen.name === 'timer') {
       setHomeDialog(true); // ask: keep running or hold?
@@ -112,15 +127,23 @@ export default function App(): JSX.Element {
   /** File a confirmed task into its classified project (no-op when null). */
   const assignProject = useCallback(
     (taskText: string, project: string | null) => {
-      if (!project) return;
-      const match = projects.find(
-        (p) => p.name.toLowerCase() === project.toLowerCase(),
-      );
-      if (match?.id !== undefined) {
-        void createTask({ projectsId: match.id, title: taskText, status: 'open' });
+      if (project) {
+        const match = projects.find(
+          (p) => p.name.toLowerCase() === project.toLowerCase(),
+        );
+        if (match?.id !== undefined) {
+          void createTask({ projectsId: match.id, title: taskText, status: 'open' });
+          return;
+        }
+      }
+      // No project: still file the task as open so the home screen's
+      // Unfinished tasks section can offer to continue it. An "Inbox"
+      // project is the parking lot for project-less tasks.
+      if (inboxProject?.id !== undefined) {
+        void createTask({ projectsId: inboxProject.id, title: taskText, status: 'open' });
       }
     },
-    [projects, createTask],
+    [projects, createTask, inboxProject],
   );
 
   /** The banner's active session: the persisted one wins (it is refreshed
@@ -255,7 +278,7 @@ export default function App(): JSX.Element {
             demoState={demoState}
           />
         ) : null}
-        {flow.screen.name === 'steps' && (
+        {flow.screen.name === 'steps' && !flow.homeView && (
           <>
             {showPill && <AdaptedPill profile={profile} />}
             <StepsScreen screen={flow.screen} profile={profile} onStart={flow.startStep} />
