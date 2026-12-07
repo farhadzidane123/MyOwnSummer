@@ -33,6 +33,106 @@ function formatMinutes(mins: number): string {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
+/** Bottom sheet: pick a project for the next task, or create one inline.
+ *  "No project" (default) lets message auto-detection do its thing. */
+function ProjectSheet({
+  projects,
+  selected,
+  onSelect,
+  onClose,
+  newProjectName,
+  onNewProjectName,
+  creating,
+  onCreate,
+}: {
+  projects: ProjectRow[];
+  selected: ProjectRow | null;
+  onSelect: (p: ProjectRow | null) => void;
+  onClose: () => void;
+  newProjectName: string;
+  onNewProjectName: (v: string) => void;
+  creating: boolean;
+  onCreate: () => Promise<void>;
+}): JSX.Element {
+  const [showInput, setShowInput] = useState(false);
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm rounded-t-2xl bg-cloud p-4 sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-base font-semibold">File the next task under</h2>
+          <button type="button" onClick={onClose} className="text-sm text-coolslate">
+            Close
+          </button>
+        </div>
+        <div className="max-h-64 space-y-1 overflow-auto">
+          <button
+            type="button"
+            onClick={() => onSelect(null)}
+            className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${
+              selected === null ? 'bg-mist font-medium text-ink' : 'text-coolslate hover:bg-mist'
+            }`}
+          >
+            No project
+            {selected === null && <span className="text-xs text-teal">auto-detect stays on</span>}
+          </button>
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => onSelect(p)}
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${
+                selected?.id === p.id ? 'bg-mist font-medium text-ink' : 'text-coolslate hover:bg-mist'
+              }`}
+            >
+              📁 {p.name}
+              {selected?.id === p.id && <span className="text-xs text-teal">selected</span>}
+            </button>
+          ))}
+          {showInput ? (
+            <div className="flex items-center gap-2 pt-2">
+              <input
+                autoFocus
+                value={newProjectName}
+                onChange={(e) => onNewProjectName(e.target.value)}
+                placeholder="Project name"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void onCreate();
+                  }
+                }}
+                className="flex-1 rounded-xl bg-mist px-3 py-2 text-sm text-ink outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
+              />
+              <button
+                type="button"
+                onClick={() => void onCreate()}
+                disabled={creating || !newProjectName.trim()}
+                className="rounded-xl bg-teal px-3 py-2 text-sm font-medium text-cloud disabled:opacity-40"
+              >
+                {creating ? '…' : 'Add'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowInput(true)}
+              className="w-full rounded-xl px-3 py-2 text-left text-sm text-teal hover:bg-mist"
+            >
+              New project…
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Confirm chip for a classified message: shows the parsed task (and
  *  project assignment), Start, and one-tap edit. */
 function ParsedChip({
@@ -106,6 +206,7 @@ export function CheckinScreen({
   onPickDay,
   onClassify,
   onAssignProject,
+  onCreateProject,
   projects,
   rows,
   tasks,
@@ -122,6 +223,8 @@ export function CheckinScreen({
   onClassify: (taskText: string) => Promise<ClassifiedMessage>;
   /** File a confirmed task into a project by name (no-op when null). */
   onAssignProject: (taskText: string, project: string | null) => void;
+  /** Create a project inline from the selector (returns it for selection). */
+  onCreateProject: (name: string) => Promise<ProjectRow | null>;
   projects: ProjectRow[];
   rows: SessionRow[];
   tasks: TaskRow[];
@@ -145,6 +248,13 @@ export function CheckinScreen({
   const speechRef = useRef<SpeechInput | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  /** Manually chosen project for the NEXT task (null = none / auto). A
+   *  manual pick overrides anything the classifier detects in the message;
+   *  unset means "add to Biology: …"-style auto-detection still applies. */
+  const [manualProject, setManualProject] = useState<ProjectRow | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
 
   // Outside tap or Escape closes the attachment menu. The inputs live
   // inside the wrapper, so menu buttons must close it explicitly first.
@@ -173,6 +283,10 @@ export function CheckinScreen({
     setClassifying(true);
     setParsed(null);
     const result = await onClassify(text);
+    // A manual project pick overrides the LLM-detected one.
+    if (manualProject) {
+      result.project = manualProject.name;
+    }
     setParsed(result);
     setClassifying(false);
   };
@@ -240,9 +354,11 @@ export function CheckinScreen({
     }
   };
 
-  /** Confirm a parsed task: file it into the project (if any) and start. */
+  /** Confirm a parsed task: file it into the project (if any) and start.
+   *  The manual selection is one-shot — it resets after confirm. */
   const confirmTask = (taskText: string, project: string | null) => {
     setParsed(null);
+    setManualProject(null);
     onStartTask(taskText);
     onAssignProject(taskText, project);
   };
@@ -479,6 +595,20 @@ export function CheckinScreen({
               🎙
             </button>
           )}
+          {/* Project selector pill: "＋ project" or the chosen name. A
+              manual pick overrides LLM auto-detection for the next task. */}
+          <button
+            type="button"
+            onClick={() => setSheetOpen(true)}
+            aria-label="Select project for the next task"
+            className={`flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-sm ${
+              manualProject
+                ? 'bg-teal/10 font-medium text-teal'
+                : 'text-coolslate hover:text-ink'
+            }`}
+          >
+            {manualProject ? `📁 ${manualProject.name}` : '＋ project'}
+          </button>
           <button
             type="submit"
             disabled={!canSend}
@@ -495,6 +625,31 @@ export function CheckinScreen({
           <p className="mt-2 text-sm text-coral">{voiceError}</p>
         )}
       </form>
+      {sheetOpen && (
+        <ProjectSheet
+          projects={projects}
+          selected={manualProject}
+          onSelect={(p) => {
+            setManualProject(p);
+            setSheetOpen(false);
+          }}
+          onClose={() => setSheetOpen(false)}
+          newProjectName={newProjectName}
+          onNewProjectName={setNewProjectName}
+          creating={creatingProject}
+          onCreate={async () => {
+            if (!newProjectName.trim()) return;
+            setCreatingProject(true);
+            const created = await onCreateProject(newProjectName.trim());
+            setCreatingProject(false);
+            if (created) {
+              setManualProject(created);
+              setNewProjectName('');
+              setSheetOpen(false);
+            }
+          }}
+        />
+      )}
       <TodayStats rows={rows} />
     </div>
   );

@@ -222,6 +222,7 @@ export default function App(): JSX.Element {
                             onStartTask={flow.startTaskText}
               onClassify={classifyMessage}
               onAssignProject={assignProject}
+              onCreateProject={createProject}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
               onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
@@ -243,6 +244,7 @@ export default function App(): JSX.Element {
                             onStartTask={flow.startTaskText}
               onClassify={classifyMessage}
               onAssignProject={assignProject}
+              onCreateProject={createProject}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
               onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
@@ -256,6 +258,7 @@ export default function App(): JSX.Element {
                         onStartTask={flow.startTaskText}
               onClassify={classifyMessage}
               onAssignProject={assignProject}
+              onCreateProject={createProject}
             onOpenProject={(projectId) => flow.setScreenProject(projectId)}
             onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
             rows={rows}
@@ -362,6 +365,7 @@ export default function App(): JSX.Element {
     </div>
   );
 }
+
 
 
 
