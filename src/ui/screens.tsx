@@ -12,6 +12,7 @@ import type { DemoState } from '../store';
 
 export type Screen =
   | { name: 'checkin' }
+  | { name: 'task' }
   | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback'; nextStepIndex: number }
   | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[]; nextStepIndex?: number }
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
@@ -30,106 +31,6 @@ function formatMinutes(mins: number): string {
   const s = totalSeconds % 60;
   if (s === 0) return `${m} min`;
   return `${m}m ${String(s).padStart(2, '0')}s`;
-}
-
-/** Bottom sheet: pick a project for the next task, or create one inline.
- *  "No project" (default) lets message auto-detection do its thing. */
-function ProjectSheet({
-  projects,
-  selected,
-  onSelect,
-  onClose,
-  newProjectName,
-  onNewProjectName,
-  creating,
-  onCreate,
-}: {
-  projects: ProjectRow[];
-  selected: ProjectRow | null;
-  onSelect: (p: ProjectRow | null) => void;
-  onClose: () => void;
-  newProjectName: string;
-  onNewProjectName: (v: string) => void;
-  creating: boolean;
-  onCreate: () => Promise<void>;
-}): JSX.Element {
-  const [showInput, setShowInput] = useState(false);
-  return (
-    <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-6"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-sm rounded-t-2xl bg-cloud p-4 sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-base font-semibold">File the next task under</h2>
-          <button type="button" onClick={onClose} className="text-sm text-coolslate">
-            Close
-          </button>
-        </div>
-        <div className="max-h-64 space-y-1 overflow-auto">
-          <button
-            type="button"
-            onClick={() => onSelect(null)}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${
-              selected === null ? 'bg-mist font-medium text-ink' : 'text-coolslate hover:bg-mist'
-            }`}
-          >
-            No project
-            {selected === null && <span className="text-xs text-teal">auto-detect stays on</span>}
-          </button>
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onSelect(p)}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm ${
-                selected?.id === p.id ? 'bg-mist font-medium text-ink' : 'text-coolslate hover:bg-mist'
-              }`}
-            >
-              📁 {p.name}
-              {selected?.id === p.id && <span className="text-xs text-teal">selected</span>}
-            </button>
-          ))}
-          {showInput ? (
-            <div className="flex items-center gap-2 pt-2">
-              <input
-                autoFocus
-                value={newProjectName}
-                onChange={(e) => onNewProjectName(e.target.value)}
-                placeholder="Project name"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void onCreate();
-                  }
-                }}
-                className="flex-1 rounded-xl bg-mist px-3 py-2 text-sm text-ink outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
-              />
-              <button
-                type="button"
-                onClick={() => void onCreate()}
-                disabled={creating || !newProjectName.trim()}
-                className="rounded-xl bg-teal px-3 py-2 text-sm font-medium text-cloud disabled:opacity-40"
-              >
-                {creating ? '…' : 'Add'}
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowInput(true)}
-              className="w-full rounded-xl px-3 py-2 text-left text-sm text-teal hover:bg-mist"
-            >
-              New project…
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 /** Confirm chip for a classified message: shows the parsed task (and
@@ -170,7 +71,9 @@ function ParsedChip({
         </div>
       ) : (
         <div className="flex items-center gap-3">
-          <span className="min-w-0 flex-1 text-sm text-ink">
+          {/* min-w-0 + truncate: a long task text or project name must
+              never push the Edit/Start buttons out of the chip. */}
+          <span className="min-w-0 flex-1 truncate text-sm text-ink">
             Task: <span className="font-medium">“{task}”</span>
             {project && (
               <span className="text-teal">
@@ -222,7 +125,7 @@ export function CheckinScreen({
   onClassify: (taskText: string) => Promise<ClassifiedMessage>;
   /** File a confirmed task into a project by name (no-op when null). */
   onAssignProject: (taskText: string, project: string | null) => void;
-  /** Create a project inline from the selector (returns it for selection). */
+  /** Create a project from the picker (same store path as TaskScreen's). */
   onCreateProject: (name: string) => Promise<ProjectRow | null>;
   projects: ProjectRow[];
   rows: SessionRow[];
@@ -247,13 +150,21 @@ export function CheckinScreen({
   const speechRef = useRef<SpeechInput | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  /** Manually chosen project for the NEXT task (null = none / auto). A
-   *  manual pick overrides anything the classifier detects in the message;
-   *  unset means "add to Biology: …"-style auto-detection still applies. */
-  const [manualProject, setManualProject] = useState<ProjectRow | null>(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  /** Manually chosen project (null = auto-detect from the message).
+   *  A pick overrides the classifier's project suggestion. */
+  const [pickedProjectId, setPickedProjectId] = useState<number | null>(null);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
-  const [creatingProject, setCreatingProject] = useState(false);
+  const projectMenuRef = useRef<HTMLDivElement>(null);
+
+  /** The project a confirmed task will be filed into: a manual pick wins
+   *  over the classifier's suggestion. */
+  const effectiveProject = (classified: string | null): string | null => {
+    if (pickedProjectId !== null) {
+      return projects.find((p) => p.id === pickedProjectId)?.name ?? classified;
+    }
+    return classified;
+  };
 
   // Outside tap or Escape closes the attachment menu. The inputs live
   // inside the wrapper, so menu buttons must close it explicitly first.
@@ -275,6 +186,37 @@ export function CheckinScreen({
     };
   }, [clipMenuOpen]);
 
+  // Same dismissal behavior for the project picker menu.
+  useEffect(() => {
+    if (!projectMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!projectMenuRef.current?.contains(e.target as Node)) {
+        setProjectMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProjectMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [projectMenuOpen]);
+
+  /** Create a project from the picker and select it immediately. */
+  const addProjectFromPicker = async () => {
+    const name = newProjectName.trim();
+    if (!name) return;
+    const created = await onCreateProject(name);
+    if (created?.id !== undefined) {
+      setPickedProjectId(created.id);
+      setNewProjectName('');
+      setProjectMenuOpen(false);
+    }
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text) return;
@@ -282,10 +224,6 @@ export function CheckinScreen({
     setClassifying(true);
     setParsed(null);
     const result = await onClassify(text);
-    // A manual project pick overrides the LLM-detected one.
-    if (manualProject) {
-      result.project = manualProject.name;
-    }
     setParsed(result);
     setClassifying(false);
   };
@@ -353,11 +291,11 @@ export function CheckinScreen({
     }
   };
 
-  /** Confirm a parsed task: file it into the project (if any) and start.
-   *  The manual selection is one-shot — it resets after confirm. */
+  /** Confirm a parsed task: file it into the project (manual pick >
+   *  classifier suggestion) and start. The pick resets afterwards. */
   const confirmTask = (taskText: string, project: string | null) => {
     setParsed(null);
-    setManualProject(null);
+    setPickedProjectId(null);
     onStartTask(taskText);
     onAssignProject(taskText, project);
   };
@@ -450,9 +388,9 @@ export function CheckinScreen({
           {parsed.intent === 'single' ? (
             <ParsedChip
               task={parsed.tasks[0] ?? ''}
-              project={parsed.project}
-              onConfirm={() => confirmTask(parsed.tasks[0] ?? '', parsed.project)}
-              onEdit={(task) => confirmTask(task, parsed.project)}
+              project={effectiveProject(parsed.project)}
+              onConfirm={() => confirmTask(parsed.tasks[0] ?? '', effectiveProject(parsed.project))}
+              onEdit={(task) => confirmTask(task, effectiveProject(parsed.project))}
             />
           ) : (
             <>
@@ -463,9 +401,9 @@ export function CheckinScreen({
                 <ParsedChip
                   key={t}
                   task={t}
-                  project={parsed.project}
-                  onConfirm={() => confirmTask(t, parsed.project)}
-                  onEdit={(task) => confirmTask(task, parsed.project)}
+                  project={effectiveProject(parsed.project)}
+                  onConfirm={() => confirmTask(t, effectiveProject(parsed.project))}
+                  onEdit={(task) => confirmTask(task, effectiveProject(parsed.project))}
                 />
               ))}
             </>
@@ -577,6 +515,81 @@ export function CheckinScreen({
             aria-label="New task message"
             className="max-h-32 flex-1 resize-none bg-transparent px-2 py-2 text-base text-ink outline-none placeholder:text-coolslate"
           />
+          {/* Project picker: optional override for the classifier's
+              project suggestion. A picked project files the confirmed
+              task into it; "Auto" leaves detection to the message. */}
+          <div ref={projectMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setProjectMenuOpen((open) => !open)}
+              aria-label="Choose a project for this task"
+              aria-expanded={projectMenuOpen}
+              aria-haspopup="menu"
+              className={`flex h-10 max-w-40 items-center gap-1 rounded-xl px-3 text-sm ${
+                pickedProjectId !== null
+                  ? 'bg-teal/10 text-teal'
+                  : 'text-coolslate hover:text-ink'
+              }`}
+            >
+              <span aria-hidden>📁</span>
+              <span className="truncate">
+                {pickedProjectId !== null
+                  ? projects.find((p) => p.id === pickedProjectId)?.name ?? 'project'
+                  : 'Auto'}
+              </span>
+            </button>
+            {projectMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Project options"
+                className="absolute bottom-12 right-0 z-10 w-56 overflow-hidden rounded-xl border border-mist bg-white shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPickedProjectId(null);
+                    setProjectMenuOpen(false);
+                  }}
+                  className="block w-full px-4 py-2.5 text-left text-sm text-ink hover:bg-cloud"
+                >
+                  Auto
+                  <span className="block text-xs text-coolslate">
+                    detect from the message
+                  </span>
+                </button>
+                {projects.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setPickedProjectId(p.id ?? null);
+                      setProjectMenuOpen(false);
+                    }}
+                    className="block w-full border-t border-mist px-4 py-2.5 text-left text-sm text-ink hover:bg-cloud"
+                  >
+                    <span className="block truncate">{p.name}</span>
+                  </button>
+                ))}
+                <div className="border-t border-mist p-2">
+                  <input
+                    value={newProjectName}
+                    onChange={(e) => setNewProjectName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void addProjectFromPicker();
+                      }
+                    }}
+                    placeholder="New project…"
+                    aria-label="New project name"
+                    className="w-full rounded-lg bg-cloud px-3 py-2 text-sm text-ink outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
           {/* Mic: hold-to-talk via Web Speech API; live interim results
               fill the textarea. Hidden entirely on unsupported browsers. */}
           {speechSupported && (
@@ -594,20 +607,6 @@ export function CheckinScreen({
               🎙
             </button>
           )}
-          {/* Project selector pill: "＋ project" or the chosen name. A
-              manual pick overrides LLM auto-detection for the next task. */}
-          <button
-            type="button"
-            onClick={() => setSheetOpen(true)}
-            aria-label="Select project for the next task"
-            className={`flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-sm ${
-              manualProject
-                ? 'bg-teal/10 font-medium text-teal'
-                : 'text-coolslate hover:text-ink'
-            }`}
-          >
-            {manualProject ? `📁 ${manualProject.name}` : '＋ project'}
-          </button>
           <button
             type="submit"
             disabled={!canSend}
@@ -624,32 +623,134 @@ export function CheckinScreen({
           <p className="mt-2 text-sm text-coral">{voiceError}</p>
         )}
       </form>
-      {sheetOpen && (
-        <ProjectSheet
-          projects={projects}
-          selected={manualProject}
-          onSelect={(p) => {
-            setManualProject(p);
-            setSheetOpen(false);
-          }}
-          onClose={() => setSheetOpen(false)}
-          newProjectName={newProjectName}
-          onNewProjectName={setNewProjectName}
-          creating={creatingProject}
-          onCreate={async () => {
-            if (!newProjectName.trim()) return;
-            setCreatingProject(true);
-            const created = await onCreateProject(newProjectName.trim());
-            setCreatingProject(false);
-            if (created) {
-              setManualProject(created);
-              setNewProjectName('');
-              setSheetOpen(false);
-            }
-          }}
-        />
-      )}
       <TodayStats rows={rows} />
+    </div>
+  );
+}
+
+export function TaskScreen({
+  onSubmit,
+  streaming,
+  draft,
+  onDraftChange,
+  projects,
+  onCreateProject,
+  selectedProjectId,
+  onSelectProject,
+}: {
+  onSubmit: (taskText: string) => void;
+  streaming: boolean;
+  draft: string;
+  onDraftChange: (v: string) => void;
+  /** Existing projects for the optional add-to-project picker. */
+  projects: ProjectRow[];
+  onCreateProject: (name: string) => Promise<ProjectRow | null>;
+  /** Currently chosen project (null = none). */
+  selectedProjectId: number | null;
+  onSelectProject: (id: number | null) => void;
+}): JSX.Element {
+  const [newProjectName, setNewProjectName] = useState('');
+  const [addingProject, setAddingProject] = useState(false);
+
+  const addProject = async () => {
+    const created = await onCreateProject(newProjectName);
+    if (created?.id !== undefined) {
+      onSelectProject(created.id);
+      setNewProjectName('');
+      setAddingProject(false);
+    }
+  };
+
+  return (
+    <div className="px-4 py-10">
+      <h1 className="text-xl font-semibold">What's the one task?</h1>
+      <p className="mt-1 text-sm text-coolslate">
+        Just one. We'll break it into steps.
+      </p>
+      <form
+        className="mt-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) onSubmit(draft.trim());
+        }}
+      >
+        <input
+          autoFocus
+          value={draft}
+          onChange={(e) => onDraftChange(e.target.value)}
+          placeholder="e.g. do my assignment"
+          className="w-full rounded-2xl bg-cloud px-4 py-4 text-lg outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
+        />
+        {/* Optional project grouping — hidden complexity by default: only
+            expanded if the user opts in. */}
+        <div className="mt-4">
+          {!addingProject ? (
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedProjectId ?? ''}
+                onChange={(e) => onSelectProject(e.target.value === '' ? null : Number(e.target.value))}
+                className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm text-ink outline-none"
+                aria-label="Add to project"
+              >
+                <option value="">No project</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setAddingProject(true)}
+                className="rounded-xl bg-cloud px-3 py-2 text-sm text-teal"
+              >
+                + New project
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <input
+                autoFocus
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                placeholder="Project name"
+                className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (newProjectName.trim()) void addProject();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => newProjectName.trim() && void addProject()}
+                disabled={!newProjectName.trim()}
+                className="rounded-xl bg-teal px-3 py-2 text-sm font-medium text-cloud disabled:opacity-40"
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingProject(false);
+                  setNewProjectName('');
+                }}
+                className="rounded-xl bg-cloud px-3 py-2 text-sm text-coolslate"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+        <button
+          type="submit"
+          disabled={streaming || !draft.trim()}
+          className="mt-4 w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold text-cloud disabled:opacity-40"
+        >
+          {streaming ? 'Breaking it down…' : draft.trim() ? 'Break it down' : 'Type a task first'}
+        </button>
+      </form>
     </div>
   );
 }
@@ -1493,6 +1594,8 @@ export function useAnchorFlow(
   const [energy] = useState<EnergyLevel>('medium');
   const [streaming, setStreaming] = useState(false);
   const [rescueUsed, setRescueUsed] = useState(false);
+  /** Draft of the task the user is typing (lifted so the inspector can show it). */
+  const [taskDraft, setTaskDraft] = useState('');
   /** True when the home screen overlays the flow WITHOUT resetting it. The
    *  underlying screen state (timer etc.) is preserved for instant resume. */
   const [homeView, setHomeView] = useState(false);
@@ -1517,6 +1620,12 @@ export function useAnchorFlow(
    *  double-invokes setState updaters, so DB writes must NEVER happen
    *  inside an updater — they schedule from here (once per tap). */
   const pendingStallRowRef = useRef<SessionRow | null>(null);
+
+  const pickEnergy = useCallback((_e: EnergyLevel) => {
+    // Retired: the home chat input replaced the check-in. Kept as a no-op
+    // so goBack from the task screen still lands on home.
+    setScreen({ name: 'checkin' });
+  }, []);
 
   const submitTask = useCallback(
     async (taskText: string) => {
@@ -1552,6 +1661,7 @@ export function useAnchorFlow(
    *  between "I want to do this" and the first step. */
   const startTaskText = useCallback(
     (taskText: string) => {
+      setTaskDraft('');
       void submitTask(taskText);
     },
     [submitTask],
@@ -1775,6 +1885,7 @@ export function useAnchorFlow(
         }
         // Skipped past the end: quiet return, no victory screen.
         setScreen({ name: 'checkin' });
+        setTaskDraft('');
       } finally {
         loggingRef.current = false;
       }
@@ -1810,13 +1921,15 @@ export function useAnchorFlow(
     [logOutcome],
   );
 
-  /** From summary: start another task — home, where the chat box lives. */
+  /** From summary/wrapup: start a new task (task entry, draft cleared). */
   const setScreenTask = useCallback(() => {
-    setScreen({ name: 'checkin' });
+    setTaskDraft('');
+    setScreen({ name: 'task' });
   }, []);
 
   /** From summary: calm end state — no questions, no check-in. */
   const setScreenWrapup = useCallback(() => {
+    setTaskDraft('');
     setScreen({ name: 'wrapup' });
   }, []);
 
@@ -1842,6 +1955,7 @@ export function useAnchorFlow(
     timerStartRef.current = null;
     setRescueUsed(false);
     setStreaming(false);
+    setTaskDraft('');
     setHomeView(false);
     setScreen({ name: 'checkin' });
   }, []);
@@ -1861,12 +1975,15 @@ export function useAnchorFlow(
     setRescueUsed(false);
     setScreen((prev) => {
       switch (prev.name) {
-        case 'steps':
-          // Chat-box home replaced TaskScreen: back from a breakdown
-          // returns to home; the task text is dropped with the flow.
-          setStreaming(false);
+        case 'task':
           return { name: 'checkin' };
+        case 'steps':
+          // Discard a mid-stream breakdown and start the task over.
+          setStreaming(false);
+          setTaskDraft(prev.taskText);
+          return { name: 'task' };
         case 'timer':
+        case 'outcome':
           // Back out of the active step to the task's step list, keeping
           // completed steps checked (nextStepIndex unchanged).
           return {
@@ -1875,13 +1992,6 @@ export function useAnchorFlow(
             steps: prev.steps,
             source: prev.source,
             nextStepIndex: prev.stepIndex,
-          };
-        case 'outcome':
-          // Back out of the reflection to the timer (the step that was
-          // just running); the wall-clock endTimestamp recomputes truth.
-          return {
-            ...prev,
-            name: 'timer',
           };
         case 'project':
         case 'dayview':
@@ -1955,6 +2065,9 @@ export function useAnchorFlow(
     screen,
     energy,
     streaming,
+    taskDraft,
+    setTaskDraft,
+    pickEnergy,
     submitTask,
     startTaskText,
     startStep,
