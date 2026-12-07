@@ -24,6 +24,38 @@ export interface ProxyEnv {
 /** Hard cap on task text length — bounds token cost per request. */
 const MAX_TASK_TEXT_LENGTH = 500;
 
+// ---------------------------------------------------------------------------
+// Shared guards reused by both endpoints (breakdown + parse-image)
+// ---------------------------------------------------------------------------
+
+/** Origin allowlist check: 403 Response when the caller is not allowed. */
+export function guardOrigin(request: Request, env: ProxyEnv): Response | null {
+  const origin = request.headers.get('Origin') ?? request.headers.get('Referer') ?? '';
+  const allowedOrigins = (env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const originOk =
+    origin === '' || // non-browser clients (curl, wrangler) for ops testing
+    allowedOrigins.some((allowed) => origin === allowed || origin.startsWith(`${allowed}/`));
+  return originOk ? null : json({ error: 'origin not allowed' }, 403);
+}
+
+/** In-isolate rate limit; 429 Response when over the cap. */
+export function guardRateLimit(request: Request): Response | null {
+  const origin = request.headers.get('Origin') ?? request.headers.get('Referer') ?? '';
+  const clientKey = origin || (request.headers.get('CF-Connecting-IP') ?? 'unknown');
+  return isRateLimited(clientKey) ? json({ error: 'rate limit exceeded, try again shortly' }, 429) : null;
+}
+
+/** Missing env config; 503 Response (client falls back gracefully). */
+export function guardConfigured(env: ProxyEnv, baseUrl: string): Response | null {
+  if (!baseUrl || !env.LLM_API_KEY) {
+    return json({ error: 'LLM proxy not configured' }, 503);
+  }
+  return null;
+}
+
 interface BreakdownRequest {
   taskText?: string;
   /** 'breakdown' (default): stream steps. 'classify': non-streaming
@@ -42,17 +74,8 @@ interface BreakdownRequest {
 export async function handleBreakdownPost(request: Request, env: ProxyEnv): Promise<Response> {
   // 4.1: origin allowlist — only the deployed site (and localhost for
   // development) may call the proxy. Blocks cross-site key abuse.
-  const origin = request.headers.get('Origin') ?? request.headers.get('Referer') ?? '';
-  const allowedOrigins = (env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-  const originOk =
-    origin === '' || // non-browser clients (curl, wrangler) for ops testing
-    allowedOrigins.some((allowed) => origin === allowed || origin.startsWith(`${allowed}/`));
-  if (!originOk) {
-    return json({ error: 'origin not allowed' }, 403);
-  }
+  const originBlocked = guardOrigin(request, env);
+  if (originBlocked) return originBlocked;
 
   let body: BreakdownRequest;
   try {
@@ -70,19 +93,12 @@ export async function handleBreakdownPost(request: Request, env: ProxyEnv): Prom
   }
 
   // 4.4: in-isolate rate limit — max ~20 requests/minute per origin/IP.
-  // This is best-effort (a single isolate's memory); a host-side
-  // rate-limiting rule on the /api/breakdown route should back this in
-  // production to cap spend across all isolates.
-  const clientKey = origin || (request.headers.get('CF-Connecting-IP') ?? 'unknown');
-  if (isRateLimited(clientKey)) {
-    return json({ error: 'rate limit exceeded, try again shortly' }, 429);
-  }
+  const rateBlocked = guardRateLimit(request);
+  if (rateBlocked) return rateBlocked;
 
   const baseUrl = (env.LLM_BASE_URL ?? '').replace(/\/+$/, '');
-  if (!baseUrl || !env.LLM_API_KEY) {
-    // Misconfigured proxy behaves like an API failure: client shows fallback.
-    return json({ error: 'LLM proxy not configured' }, 503);
-  }
+  const unconfigured = guardConfigured(env, baseUrl);
+  if (unconfigured) return unconfigured;
 
   // Classify mode: intent classification before breakdown. Non-streaming,
   // small token cap; the client falls back to single-task on any failure.
@@ -272,7 +288,8 @@ function buildSystemPrompt(body: BreakdownRequest): string {
   ].join('\n');
 }
 
-function json(data: unknown, status: number): Response {
+/** JSON response helper shared by both endpoints. */
+export function json(data: unknown, status: number): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },

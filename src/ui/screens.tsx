@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow, ActiveSessionRow } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
+import { compressImage, extractTasksFromImage, parseTaskList } from '../llm/image';
 import type { ClassifiedMessage } from '../llm/classify';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
 import { TodayStats, WeekStrip, greetingFor } from './common';
@@ -129,6 +130,10 @@ export function CheckinScreen({
   /** Parsed-but-unconfirmed message awaiting the user's go-ahead. */
   const [parsed, setParsed] = useState<ClassifiedMessage | null>(null);
   const [classifying, setClassifying] = useState(false);
+  /** Photo flow: busy flag, one-shot error, hidden file input. */
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const send = async () => {
     const text = draft.trim();
@@ -139,6 +144,33 @@ export function CheckinScreen({
     const result = await onClassify(text);
     setParsed(result);
     setClassifying(false);
+  };
+
+  /** One photo: compress locally, send to the vision model, show the
+   *  extracted tasks as chips. The image never touches storage. */
+  const handlePhoto = async (file: File) => {
+    setPhotoError(null);
+    setParsed(null);
+    setPhotoBusy(true);
+    try {
+      const compressed = await compressImage(file);
+      const raw = await extractTasksFromImage(compressed);
+      if (raw === null) {
+        setPhotoError('Could not read the photo — try again or just type the task.');
+        return;
+      }
+      const tasks = parseTaskList(raw);
+      if (tasks.length === 0) {
+        setPhotoError('No tasks found in that photo.');
+        return;
+      }
+      // Reuse the chip flow: multi renders one chip per extracted task.
+      setParsed({ intent: tasks.length > 1 ? 'multi' : 'single', tasks, project: null });
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Could not process that photo.');
+    } finally {
+      setPhotoBusy(false);
+    }
   };
 
   /** Confirm a parsed task: file it into the project (if any) and start. */
@@ -273,6 +305,29 @@ export function CheckinScreen({
         }}
       >
         <div className="flex items-end gap-2 rounded-2xl bg-cloud p-2">
+          {/* Paperclip: one photo -> vision model -> task chips. The image
+              is compressed client-side and never persisted. */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={photoBusy}
+            aria-label="Add a photo of your tasks"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg text-coolslate hover:text-ink disabled:opacity-30"
+          >
+            {photoBusy ? '…' : '📎'}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Reset so picking the same file twice re-fires change.
+              e.target.value = '';
+              if (file) void handlePhoto(file);
+            }}
+          />
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -297,6 +352,9 @@ export function CheckinScreen({
             ↑
           </button>
         </div>
+        {photoError && (
+          <p className="mt-2 text-sm text-coral">{photoError}</p>
+        )}
       </form>
       <TodayStats rows={rows} />
     </div>
