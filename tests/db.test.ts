@@ -12,10 +12,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import {
   DB_NAME,
+  DB_VERSION,
+  addProject,
   addSession,
+  addTask,
+  getProjects,
   getSessions,
+  getTasks,
   openDB,
   putSession,
+  updateTaskStatus,
   type AnchorDB,
   type SessionRow,
 } from '../src/db/schema';
@@ -29,6 +35,101 @@ beforeEach(async () => {
 afterEach(async () => {
   db.close();
   indexedDB.deleteDatabase(DB_NAME);
+});
+
+describe('v3 projects & tasks stores', () => {
+  it('creates a project and a task, and reads them back', async () => {
+    const project = await addProject(db, 'Uni work');
+    expect(project.id).toBeDefined();
+    const task = await addTask(db, { projectsId: project.id!, title: 'essay draft', status: 'open' });
+    expect(task.id).toBeDefined();
+
+    const projects = await getProjects(db);
+    expect(projects).toHaveLength(1);
+    expect(projects[0]?.name).toBe('Uni work');
+
+    const tasks = await getTasks(db);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.projectsId).toBe(project.id);
+    expect(tasks[0]?.status).toBe('open');
+    expect(tasks[0]?.createdAt).toBeGreaterThan(0);
+  });
+
+  it('marks a task done via updateTaskStatus (full-row put)', async () => {
+    const project = await addProject(db, 'Home');
+    const task = await addTask(db, { projectsId: project.id!, title: 'laundry', status: 'open' });
+    await updateTaskStatus(db, task.id!, 'done');
+    const tasks = await getTasks(db);
+    expect(tasks[0]?.status).toBe('done');
+    expect(tasks[0]?.title).toBe('laundry'); // full row preserved, not clobbered
+  });
+
+  it('is a no-op for a missing task id', async () => {
+    await expect(updateTaskStatus(db, 999, 'done')).resolves.toBeUndefined();
+  });
+
+  it('exposes version 3', () => {
+    expect(DB_VERSION).toBe(3);
+  });
+});
+
+describe('v2 -> v3 migration', () => {
+  it('creates project/task stores on an existing v2 database with sessions intact', async () => {
+    // Build a v2-shaped database: sessions + meta stores, no projects/tasks.
+    db.close();
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase(DB_NAME);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+    });
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 2);
+      req.onupgradeneeded = () => {
+        const v2 = req.result;
+        v2.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true });
+        v2.createObjectStore('meta', { keyPath: 'key' });
+      };
+      req.onsuccess = () => {
+        const conn = req.result;
+        // Write one legacy session row via v2 connection.
+        const tx = conn.transaction('sessions', 'readwrite');
+        tx.objectStore('sessions').add({
+          startedAt: Date.now(),
+          hourOfDay: 9,
+          energy: 'medium',
+          taskText: 'legacy task',
+          stepIndex: 0,
+          stepText: 'legacy step',
+          outcome: 'done',
+        });
+        tx.oncomplete = () => {
+          conn.close();
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    });
+
+    // Reopen at v3: onupgradeneeded runs the migration.
+    const upgraded = await openDB();
+    expect(upgraded.version).toBe(3);
+
+    // Legacy data survived.
+    const sessions = await getSessions(upgraded);
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.taskText).toBe('legacy task');
+
+    // New stores work immediately.
+    const project = await addProject(upgraded, 'Post-migration');
+    const task = await addTask(upgraded, {
+      projectsId: project.id!,
+      title: 'new task',
+      status: 'open',
+    });
+    expect((await getTasks(upgraded))[0]?.id).toBe(task.id);
+    upgraded.close();
+  });
 });
 
 function rowWithUndefinedId(overrides: Partial<SessionRow> = {}): SessionRow {

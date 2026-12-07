@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
-import type { EnergyLevel, Obstacle, Outcome, SessionRow, StallReason } from '../db/schema';
+import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
 import { TodayStats, WeekStrip, greetingFor } from './common';
@@ -30,11 +30,18 @@ function formatMinutes(mins: number): string {
 
 export function CheckinScreen({
   onPick,
+  onStartTask,
   rows,
+  projects,
+  tasks,
   demoState,
 }: {
   onPick: (e: EnergyLevel) => void;
+  /** Tap an open project task -> jump straight into the step flow. */
+  onStartTask: (title: string) => void;
   rows: SessionRow[];
+  projects: ProjectRow[];
+  tasks: TaskRow[];
   demoState: DemoState;
 }): JSX.Element {
   const options: Array<{ value: EnergyLevel; label: string; hint: string }> = [
@@ -42,6 +49,10 @@ export function CheckinScreen({
     { value: 'medium', label: 'Medium', hint: 'okay, could focus' },
     { value: 'high', label: 'High', hint: 'ready to go' },
   ];
+  const openTasks = tasks.filter((t) => t.status === 'open');
+  const projectsWithTasks = projects
+    .map((p) => ({ project: p, tasks: openTasks.filter((t) => t.projectsId === p.id) }))
+    .filter((g) => g.tasks.length > 0);
   return (
     <div className="px-4 py-6">
       {/* Wireframe-inspired greeting header: friendly, no login needed. */}
@@ -57,6 +68,35 @@ export function CheckinScreen({
         </div>
       </div>
       <WeekStrip rows={rows} />
+      {projectsWithTasks.length > 0 && (
+        <>
+          <h2 className="mt-8 text-lg font-semibold">Your projects</h2>
+          <div className="mt-3 space-y-3">
+            {projectsWithTasks.map(({ project, tasks: groupTasks }) => (
+              <div key={project.id} className="rounded-2xl bg-cloud p-4">
+                <div className="flex items-baseline justify-between">
+                  <div className="font-semibold text-ink">{project.name}</div>
+                  <div className="text-xs text-coolslate">
+                    {groupTasks.length} open
+                  </div>
+                </div>
+                <div className="mt-2 space-y-1">
+                  {groupTasks.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onStartTask(t.title)}
+                      className="w-full rounded-xl bg-mist px-3 py-2 text-left text-sm text-ink active:bg-ice"
+                    >
+                      {t.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <h2 className="mt-8 text-lg font-semibold">How's your energy right now?</h2>
       <p className="mt-1 text-sm text-coolslate">One tap. That's the whole check-in.</p>
       <div className="mt-4 space-y-3">
@@ -83,13 +123,35 @@ export function TaskScreen({
   streaming,
   draft,
   onDraftChange,
+  projects,
+  onCreateProject,
+  selectedProjectId,
+  onSelectProject,
 }: {
   energy: EnergyLevel;
   onSubmit: (taskText: string) => void;
   streaming: boolean;
   draft: string;
   onDraftChange: (v: string) => void;
+  /** Existing projects for the optional add-to-project picker. */
+  projects: ProjectRow[];
+  onCreateProject: (name: string) => Promise<ProjectRow | null>;
+  /** Currently chosen project (null = none). */
+  selectedProjectId: number | null;
+  onSelectProject: (id: number | null) => void;
 }): JSX.Element {
+  const [newProjectName, setNewProjectName] = useState('');
+  const [addingProject, setAddingProject] = useState(false);
+
+  const addProject = async () => {
+    const created = await onCreateProject(newProjectName);
+    if (created?.id !== undefined) {
+      onSelectProject(created.id);
+      setNewProjectName('');
+      setAddingProject(false);
+    }
+  };
+
   return (
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">What's the one task?</h1>
@@ -110,6 +172,68 @@ export function TaskScreen({
           placeholder="e.g. do my assignment"
           className="w-full rounded-2xl bg-cloud px-4 py-4 text-lg outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
         />
+        {/* Optional project grouping — hidden complexity by default: only
+            expanded if the user opts in. */}
+        <div className="mt-4">
+          {!addingProject ? (
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedProjectId ?? ''}
+                onChange={(e) => onSelectProject(e.target.value === '' ? null : Number(e.target.value))}
+                className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm text-ink outline-none"
+                aria-label="Add to project"
+              >
+                <option value="">No project</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setAddingProject(true)}
+                className="rounded-xl bg-cloud px-3 py-2 text-sm text-teal"
+              >
+                + New project
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <input
+                autoFocus
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                placeholder="Project name"
+                className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (newProjectName.trim()) void addProject();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => newProjectName.trim() && void addProject()}
+                disabled={!newProjectName.trim()}
+                className="rounded-xl bg-teal px-3 py-2 text-sm font-medium text-cloud disabled:opacity-40"
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingProject(false);
+                  setNewProjectName('');
+                }}
+                className="rounded-xl bg-cloud px-3 py-2 text-sm text-coolslate"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
         <button
           type="submit"
           disabled={streaming || !draft.trim()}
@@ -448,11 +572,18 @@ export function SummaryScreen({
   screen,
   onStartNew,
   onWrapUp,
+  onTaskDone,
 }: {
   screen: Extract<Screen, { name: 'summary' }>;
   onStartNew: () => void;
   onWrapUp: () => void;
+  /** Fires once when the summary mounts: mark the matching project task done. */
+  onTaskDone?: () => void;
 }): JSX.Element {
+  useEffect(() => {
+    onTaskDone?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Rescued steps are wins, not asterisks — "3 of 3 (1 rescued)" frames the
   // rescue as what got them over the line, never as a demerit.
   return (
@@ -595,6 +726,17 @@ export function useAnchorFlow(
       }
     },
     [energy, profile],
+  );
+
+  /** Home card tap: jump straight into the step flow with a project task.
+   *  Energy defaults to the last choice (medium on Day 1) — one tap fewer
+   *  between "I want to do this" and the first step. */
+  const startTaskText = useCallback(
+    (taskText: string) => {
+      setTaskDraft('');
+      void submitTask(taskText);
+    },
+    [submitTask],
   );
 
   const startStep = useCallback(
@@ -909,6 +1051,7 @@ export function useAnchorFlow(
     setTaskDraft,
     pickEnergy,
     submitTask,
+    startTaskText,
     startStep,
     stuck,
     finishStep,

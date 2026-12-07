@@ -21,9 +21,47 @@ import { inspectPayload } from './llm/breakdown';
 import type { OutboundPayload } from './privacy/masking';
 
 export default function App(): JSX.Element {
-  const { profile, rows, demoState, demoBusy, storageError, setDemo, addRow, updateRow } = useAnchorStore();
+  const {
+    profile,
+    rows,
+    projects,
+    tasks,
+    demoState,
+    demoBusy,
+    storageError,
+    setDemo,
+    addRow,
+    updateRow,
+    createProject,
+    createTask,
+    setTaskDone,
+  } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const flow = useAnchorFlow(profile, addRow, updateRow, rows);
+
+  /** Submitting from the task screen also files the task under the chosen
+   *  project (if any) before breaking it down. */
+  const submitWithProject = useCallback(
+    (taskText: string) => {
+      if (selectedProjectId !== null) {
+        void createTask({ projectsId: selectedProjectId, title: taskText, status: 'open' });
+      }
+      setSelectedProjectId(null);
+      return flow.submitTask(taskText);
+    },
+    [selectedProjectId, createTask, flow],
+  );
+
+  /** Finishing a task in the step flow marks the matching open project task
+   *  done so the home cards stay honest. */
+  const markProjectTaskDone = useCallback(
+    (taskText: string) => {
+      const match = tasks.find((t) => t.status === 'open' && t.title === taskText);
+      if (match?.id !== undefined) void setTaskDone(match.id, true);
+    },
+    [tasks, setTaskDone],
+  );
 
   const toggleDemo = useCallback(() => {
     if (demoBusy) return;
@@ -74,15 +112,26 @@ export default function App(): JSX.Element {
       )}
       <main className="flex-1">
         {flow.screen.name === 'checkin' && (
-          <CheckinScreen onPick={flow.pickEnergy} rows={rows} demoState={demoState} />
+          <CheckinScreen
+            onPick={flow.pickEnergy}
+            onStartTask={flow.startTaskText}
+            rows={rows}
+            projects={projects}
+            tasks={tasks}
+            demoState={demoState}
+          />
         )}
         {flow.screen.name === 'task' && (
           <TaskScreen
             energy={flow.energy}
-            onSubmit={flow.submitTask}
+            onSubmit={submitWithProject}
             streaming={flow.streaming}
             draft={flow.taskDraft}
             onDraftChange={flow.setTaskDraft}
+            projects={projects}
+            onCreateProject={createProject}
+            selectedProjectId={selectedProjectId}
+            onSelectProject={setSelectedProjectId}
           />
         )}
         {flow.screen.name === 'steps' && (
@@ -109,6 +158,10 @@ export default function App(): JSX.Element {
             screen={flow.screen}
             onStartNew={() => flow.setScreenTask()}
             onWrapUp={() => flow.setScreenWrapup()}
+            onTaskDone={() => {
+              const taskText = (flow.screen as { taskText?: string }).taskText;
+              if (taskText) markProjectTaskDone(taskText);
+            }}
           />
         )}
         {flow.screen.name === 'wrapup' && (

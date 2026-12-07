@@ -6,14 +6,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addSession,
+  addProject,
+  addTask,
   clearDemoSessions,
   getMeta,
+  getProjects,
   getSessions,
+  getTasks,
   openDB,
   putSession,
   setMeta,
+  updateTaskStatus,
 } from './db/schema';
-import type { AnchorDB, SessionRow } from './db/schema';
+import type { AnchorDB, ProjectRow, SessionRow, TaskRow } from './db/schema';
 import { computeBehavioralProfile } from './profile/behavioralProfile';
 import { generateDemoHistory } from './demo/seed';
 
@@ -24,6 +29,8 @@ const DEMO_KEY = 'demoState';
 export function useAnchorStore() {
   const [db, setDb] = useState<AnchorDB | null>(null);
   const [rows, setRows] = useState<SessionRow[]>([]);
+  const [projects, setProjects] = useState<ProjectRow[]>([]);
+  const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [demoState, setDemoState] = useState<DemoState>('off');
   /** True when IndexedDB failed to open — writes would silently drop. */
   const [storageError, setStorageError] = useState(false);
@@ -56,6 +63,8 @@ export function useAnchorStore() {
       // Seeded demo rows and live rows live in the same store; the profile
       // always computes live from whatever is stored.
       setRows(await getSessions(db));
+      setProjects(await getProjects(db));
+      setTasks(await getTasks(db));
     },
     [],
   );
@@ -113,11 +122,42 @@ export function useAnchorStore() {
     [db, refresh],
   );
 
+  const createProject = useCallback(
+    async (name: string): Promise<ProjectRow | null> => {
+      if (!db || !name.trim()) return null;
+      const project = await addProject(db, name);
+      await refresh(db);
+      return project;
+    },
+    [db, refresh],
+  );
+
+  const createTask = useCallback(
+    async (task: { projectsId: number; title: string; status: 'open' | 'done' }): Promise<TaskRow | null> => {
+      if (!db || !task.title.trim()) return null;
+      const saved = await addTask(db, task);
+      await refresh(db);
+      return saved;
+    },
+    [db, refresh],
+  );
+
+  const setTaskDone = useCallback(
+    async (taskId: number, done: boolean): Promise<void> => {
+      if (!db) return;
+      await updateTaskStatus(db, taskId, done ? 'done' : 'open');
+      await refresh(db);
+    },
+    [db, refresh],
+  );
+
   const profile = useMemo(() => computeBehavioralProfile(rows), [rows]);
 
   return {
     db,
     rows,
+    projects,
+    tasks,
     profile,
     demoState,
     demoBusy,
@@ -125,6 +165,9 @@ export function useAnchorStore() {
     setDemo,
     addRow,
     updateRow,
+    createProject,
+    createTask,
+    setTaskDone,
     refresh: () => refresh(db),
   };
 }

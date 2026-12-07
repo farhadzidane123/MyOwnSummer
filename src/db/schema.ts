@@ -7,18 +7,20 @@
 // Core enums (persisted as plain strings in IndexedDB)
 // ---------------------------------------------------------------------------
 
-import type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow } from './types';
-export type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow };
+import type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, ProjectRow, TaskRow } from './types';
+export type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, ProjectRow, TaskRow };
 
 // ---------------------------------------------------------------------------
 // Database definition
 // ---------------------------------------------------------------------------
 
 export const DB_NAME = 'anchor-db';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 export const STORE_SESSIONS = 'sessions';
 export const STORE_META = 'meta';
+export const STORE_PROJECTS = 'projects';
+export const STORE_TASKS = 'tasks';
 
 export interface AnchorDB extends IDBDatabase {
   // structural marker so the OpenDB result is contextually typed
@@ -51,6 +53,23 @@ export function openDB(): Promise<AnchorDB> {
         if (store && !store.indexNames.contains('simulated')) {
           store.createIndex('simulated', 'simulated');
         }
+      }
+      // v3: projects and their tasks. Fresh install or upgrade from v2 —
+      // both just create the (empty) stores; no data transforms needed.
+      if (!db.objectStoreNames.contains(STORE_PROJECTS)) {
+        db.createObjectStore(STORE_PROJECTS, {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
+      }
+      if (!db.objectStoreNames.contains(STORE_TASKS)) {
+        const store = db.createObjectStore(STORE_TASKS, {
+          keyPath: 'id',
+          autoIncrement: true,
+        });
+        // Open tasks per project is the hot query on the home screen.
+        store.createIndex('projectsId', 'projectsId');
+        store.createIndex('status', 'status');
       }
     };
     req.onsuccess = () => resolve(req.result as AnchorDB);
@@ -189,4 +208,45 @@ export async function getMeta(db: AnchorDB, key: string): Promise<string | undef
 
 export function setMeta(db: AnchorDB, key: string, value: string): Promise<IDBValidKey> {
   return tx<IDBValidKey>(db, STORE_META, 'readwrite', (s) => s.put({ key, value }));
+}
+
+// ---------------------------------------------------------------------------
+// Projects & tasks (v3)
+// ---------------------------------------------------------------------------
+
+export function getProjects(db: AnchorDB): Promise<ProjectRow[]> {
+  return txAll<ProjectRow>(db, STORE_PROJECTS, (s) => s.getAll() as IDBRequest<ProjectRow[]>);
+}
+
+export async function addProject(db: AnchorDB, name: string): Promise<ProjectRow> {
+  const insert: ProjectRow = { name: name.trim(), createdAt: Date.now() };
+  const id = await tx<number>(db, STORE_PROJECTS, 'readwrite', (s) =>
+    s.add(insert) as unknown as IDBRequest<number>,
+  );
+  return { ...insert, id };
+}
+
+export function getTasks(db: AnchorDB): Promise<TaskRow[]> {
+  return txAll<TaskRow>(db, STORE_TASKS, (s) => s.getAll() as IDBRequest<TaskRow[]>);
+}
+
+export async function addTask(db: AnchorDB, task: Omit<TaskRow, 'id' | 'createdAt'>): Promise<TaskRow> {
+  const insert: TaskRow = { ...task, title: task.title.trim(), createdAt: Date.now() };
+  const id = await tx<number>(db, STORE_TASKS, 'readwrite', (s) =>
+    s.add(insert) as unknown as IDBRequest<number>,
+  );
+  return { ...insert, id };
+}
+
+/** Mark a task done (or reopen it) by reading the full row first. */
+export async function updateTaskStatus(
+  db: AnchorDB,
+  id: number,
+  status: 'open' | 'done',
+): Promise<void> {
+  const row = await tx<TaskRow | undefined>(db, STORE_TASKS, 'readonly', (s) => s.get(id));
+  if (!row) return;
+  await tx<unknown>(db, STORE_TASKS, 'readwrite', (s) =>
+    s.put({ ...row, status }) as unknown as IDBRequest<unknown>,
+  );
 }

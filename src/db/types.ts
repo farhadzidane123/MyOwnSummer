@@ -19,6 +19,29 @@ export type Obstacle =
   | 'no_time'
   | 'other';
 
+/** A named group of tasks (v3). Projects organize entry points, never
+ *  interrupt the one-task-at-a-time flow. */
+export interface ProjectRow {
+  /** Auto-increment key from IndexedDB. */
+  id?: number;
+  name: string;
+  /** Epoch ms when the project was created. */
+  createdAt: number;
+}
+
+/** A task belonging to a project (v3). Tapping one starts the step flow. */
+export interface TaskRow {
+  /** Auto-increment key from IndexedDB. */
+  id?: number;
+  /** Owning project's id. */
+  projectsId: number;
+  title: string;
+  /** Epoch ms when the task was created. */
+  createdAt: number;
+  /** Lifecycle: open tasks show on the home cards; done tasks hide. */
+  status: 'open' | 'done';
+}
+
 /** One focus session on one step of one task. This row *is* the diary. */
 export interface SessionRow {
   /** Auto-increment key from IndexedDB. */
