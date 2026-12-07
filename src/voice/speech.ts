@@ -69,6 +69,17 @@ export const ERROR_LABELS: Record<string, string> = {
 };
 
 /**
+ * Errors that justify one automatic restart of recognition. Chrome ends
+ * the session (onend) spuriously on mobile when the page loses audio
+ * focus, and its network backend flakes intermittently — a silent
+ * restart papers over both without user-visible failure.
+ */
+const RESTARTABLE_ERRORS = new Set(['network', 'audio-capture']);
+
+/** Maximum automatic restarts per start() call. */
+const MAX_AUTO_RESTARTS = 2;
+
+/**
  * Fold one recognition result event into the running final text,
  * returning the finalized portion and the current interim segment.
  * Pure: the caller (SpeechInput) owns the accumulated state.
@@ -97,15 +108,32 @@ export class SpeechInput {
   private listener: SpeechListener | null = null;
   /** Finalized segments from the current utterance. */
   private finalText = '';
+  /** Automatic restarts used since the user last pressed the mic. */
+  private restarts = 0;
+  /** True while the user wants recognition running (between restarts). */
+  private wantListening = false;
+  /** Last error code from onerror; decides whether onend restarts. */
+  private lastError: string | null = null;
 
   /** Start listening. No-op when already running or unsupported. */
   start(listener: SpeechListener): void {
     if (this.recognition !== null || !isSpeechSupported()) return;
     const Ctor = window.SpeechRecognition ?? window.webkitSpeechRecognition;
     if (!Ctor) return;
-    const rec = new Ctor();
     this.listener = listener;
+    this.wantListening = true;
+    this.restarts = 0;
     this.finalText = '';
+    this.lastError = null;
+    this.spinUp();
+  }
+
+  /** Create and start one recognition instance. Shared by start() and
+   *  the auto-restart path, which must not reset finalText. */
+  private spinUp(): void {
+    const Ctor = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!Ctor) return;
+    const rec = new Ctor();
     // Match the app's UI language; interim results power the live preview.
     rec.lang = navigator.language || 'en-US';
     rec.continuous = true;
@@ -119,12 +147,31 @@ export class SpeechInput {
       if (text.length > 0) this.listener?.onTranscript(text);
     };
     rec.onerror = (event) => {
+      this.lastError = event.error;
       const message = ERROR_LABELS[event.error] ?? `Speech error: ${event.error}`;
       // 'aborted' fires on manual stop — not an error worth surfacing.
-      if (message && this.listener) this.listener.onError(message);
+      // Restartable errors are only surfaced if the restart budget (in
+      // onend) is exhausted; a transient network blip should not flash
+      // an error while the silent retry fixes it.
+      if (message && this.listener) {
+        if (!RESTARTABLE_ERRORS.has(event.error) || this.restarts >= MAX_AUTO_RESTARTS) {
+          this.listener.onError(message);
+        }
+      }
     };
     rec.onend = () => {
       this.recognition = null;
+      // Chrome ends recognition spuriously (mobile audio focus, flaky
+      // network backend). While the user still wants to listen, restart
+      // silently a couple of times before surfacing an error.
+      const restartable = this.lastError === null || RESTARTABLE_ERRORS.has(this.lastError);
+      this.lastError = null;
+      if (this.wantListening && restartable && this.restarts < MAX_AUTO_RESTARTS) {
+        this.restarts += 1;
+        this.spinUp();
+        return;
+      }
+      this.wantListening = false;
       this.listener?.onEnd();
     };
     this.recognition = rec;
@@ -133,12 +180,14 @@ export class SpeechInput {
     } catch {
       // start() throws when called mid-shutdown; treat as a clean stop.
       this.recognition = null;
+      this.wantListening = false;
       this.listener?.onEnd();
     }
   }
 
   /** Stop listening and let onEnd fire with the final text state. */
   stop(): void {
+    this.wantListening = false;
     this.recognition?.abort();
   }
 

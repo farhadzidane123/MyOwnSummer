@@ -3,7 +3,7 @@ import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow, ActiveSessionRow } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
-import { compressImage, extractTasksFromImage, parseTaskList } from '../llm/image';
+import { compressImage, extractTasksFromImage, isImageFile, parseTaskList, taskFromFile } from '../llm/image';
 import { isSpeechSupported, SpeechInput } from '../voice/speech';
 import type { ClassifiedMessage } from '../llm/classify';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
@@ -131,9 +131,13 @@ export function CheckinScreen({
   /** Parsed-but-unconfirmed message awaiting the user's go-ahead. */
   const [parsed, setParsed] = useState<ClassifiedMessage | null>(null);
   const [classifying, setClassifying] = useState(false);
-  /** Photo flow: busy flag, one-shot error, hidden file input. */
+  /** Photo flow: busy flag, one-shot error, hidden file inputs. */
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  /** Paperclip menu: closed by default; Escape or outside tap closes it. */
+  const [clipMenuOpen, setClipMenuOpen] = useState(false);
+  const clipWrapperRef = useRef<HTMLDivElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** Voice flow: live recognition state + one wrapper instance reused
    *  across utterances. Unsupported browsers simply never show the mic. */
@@ -141,6 +145,26 @@ export function CheckinScreen({
   const speechRef = useRef<SpeechInput | null>(null);
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  // Outside tap or Escape closes the attachment menu. The inputs live
+  // inside the wrapper, so menu buttons must close it explicitly first.
+  useEffect(() => {
+    if (!clipMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!clipWrapperRef.current?.contains(e.target as Node)) {
+        setClipMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setClipMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [clipMenuOpen]);
 
   const send = async () => {
     const text = draft.trim();
@@ -183,9 +207,15 @@ export function CheckinScreen({
     speechRef.current?.stop();
   };
 
-  /** One photo: compress locally, send to the vision model, show the
-   *  extracted tasks as chips. The image never touches storage. */
-  const handlePhoto = async (file: File) => {
+  /** One picked file: images go to the vision model; anything else
+   *  (PDF, doc, …) becomes a task from its filename. Nothing persists. */
+  const handleAttachment = async (file: File) => {
+    if (!isImageFile(file)) {
+      // Non-image: no upload — the filename alone is the task text.
+      const taskText = taskFromFile(file);
+      setParsed({ intent: 'single', tasks: [taskText], project: null });
+      return;
+    }
     setPhotoError(null);
     setParsed(null);
     setPhotoBusy(true);
@@ -342,19 +372,61 @@ export function CheckinScreen({
         }}
       >
         <div className="flex items-end gap-2 rounded-2xl bg-cloud p-2">
-          {/* Paperclip: one photo -> vision model -> task chips. The image
-              is compressed client-side and never persisted. */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={photoBusy}
-            aria-label="Add a photo of your tasks"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg text-coolslate hover:text-ink disabled:opacity-30"
-          >
-            {photoBusy ? '…' : '📎'}
-          </button>
+          {/* Paperclip menu: photos (camera/gallery on mobile) or any
+              file (system file explorer). The image is compressed
+              client-side and never persisted; other files only donate
+              their filename as task text. */}
+          <div ref={clipWrapperRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setClipMenuOpen((open) => !open)}
+              disabled={photoBusy}
+              aria-label="Attach a photo or file"
+              aria-expanded={clipMenuOpen}
+              aria-haspopup="menu"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-lg text-coolslate hover:text-ink disabled:opacity-30"
+            >
+              {photoBusy ? '…' : '📎'}
+            </button>
+            {clipMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Attachment options"
+                className="absolute bottom-12 left-0 z-10 w-52 overflow-hidden rounded-xl border border-mist bg-white shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setClipMenuOpen(false);
+                    photoInputRef.current?.click();
+                  }}
+                  className="block w-full px-4 py-3 text-left text-sm text-ink hover:bg-cloud"
+                >
+                  📷 Photo
+                  <span className="block text-xs text-coolslate">
+                    camera or gallery
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setClipMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="block w-full border-t border-mist px-4 py-3 text-left text-sm text-ink hover:bg-cloud"
+                >
+                  📄 Any file
+                  <span className="block text-xs text-coolslate">
+                    PDFs, docs — filename becomes the task
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
           <input
-            ref={fileInputRef}
+            ref={photoInputRef}
             type="file"
             accept="image/*"
             className="hidden"
@@ -362,7 +434,17 @@ export function CheckinScreen({
               const file = e.target.files?.[0];
               // Reset so picking the same file twice re-fires change.
               e.target.value = '';
-              if (file) void handlePhoto(file);
+              if (file) void handleAttachment(file);
+            }}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void handleAttachment(file);
             }}
           />
           <textarea

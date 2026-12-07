@@ -86,3 +86,20 @@ describe('isSpeechSupported', () => {
     expect(isSpeechSupported()).toBe(false);
   });
 });
+
+describe('attachment file helpers', () => {
+  it('isImageFile accepts MIME images and extension fallbacks', async () => {
+    const { isImageFile } = await import('../src/llm/image');
+    expect(isImageFile(new File(['x'], 'a.png', { type: 'image/png' }))).toBe(true);
+    expect(isImageFile(new File(['x'], 'b.jpg', { type: 'application/octet-stream' }))).toBe(true);
+    expect(isImageFile(new File(['x'], 'c.pdf', { type: 'application/pdf' }))).toBe(false);
+  });
+
+  it('taskFromFile turns a filename into a clean one-line task', async () => {
+    const { taskFromFile } = await import('../src/llm/image');
+    const t = taskFromFile(new File(['x'], 'bio-assignment_ FINAL.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+    expect(t).toContain('bio assignment final');
+    expect(t).toContain('.docx');
+    expect(t).toMatch(/\d+ KB/);
+  });
+});

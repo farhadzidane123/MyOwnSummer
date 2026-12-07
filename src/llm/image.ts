@@ -125,3 +125,36 @@ function extractBareArray(s: string): string {
   const end = s.lastIndexOf(']');
   return start !== -1 && end > start ? s.slice(start, end + 1) : s;
 }
+
+// ---------------------------------------------------------------------------
+// Non-image files: filename -> task
+// ---------------------------------------------------------------------------
+
+/**
+ * True for files the vision flow can handle (image/* MIME or common
+ * image extensions when the browser reports a generic type).
+ */
+export function isImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|gif|heic|avif)$/i.test(file.name);
+}
+
+/**
+ * Turn a non-image file (PDF, doc, sheet, …) into a one-line task.
+ * The model never sees the file's contents — only this text — so the
+ * flow stays free of upload cost and privacy exposure.
+ */
+export function taskFromFile(file: File): string {
+  // Strip extension + tidy separators: "bio-assignment_ FINAL.docx" ->
+  // "bio assignment final".
+  const base = file.name.replace(/\.[^.]+$/, '');
+  const label = base
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const kb = Math.max(1, Math.round(file.size / 1024));
+  const ext = (file.name.match(/\.([^.]+)$/) ?? [])[1]?.toLowerCase();
+  const kind = ext ? ` (.${ext}, ${kb} KB)` : ` (${kb} KB)`;
+  return `${label || 'file'}${kind}`;
+}
