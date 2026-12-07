@@ -1361,9 +1361,9 @@ export function ProjectScreen({
           <button
             type="button"
             onClick={() => setConfirmingDelete(true)}
-            className="text-xs text-coolslate underline-offset-4 hover:text-coral hover:underline"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-coral bg-coral/5 px-4 py-2.5 text-sm font-medium text-coral hover:bg-coral/10"
           >
-            Delete project
+            <span aria-hidden>🗑</span> Delete project
           </button>
         ) : (
           <div className="rounded-xl border border-coral/30 bg-coral/5 p-3">
