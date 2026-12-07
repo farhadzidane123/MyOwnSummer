@@ -1750,6 +1750,9 @@ export function useAnchorFlow(
   const startTaskText = useCallback(
     (taskText: string) => {
       setTaskDraft('');
+      // Starting from home (banner, project screen, unfinished list)
+      // must leave the home overlay or the steps render is suppressed.
+      setHomeView(false);
       void submitTask(taskText);
     },
     [submitTask],
@@ -2021,8 +2024,10 @@ export function useAnchorFlow(
     setScreen({ name: 'wrapup' });
   }, []);
 
-  /** From home: open a project's task list (detail view). */
+  /** From home: open a project's task list (detail view). Leaves the home
+   *  overlay so only the project screen renders (its Back returns home). */
   const setScreenProject = useCallback((projectId: number) => {
+    setHomeView(false);
     setScreen({ name: 'project', projectId });
   }, []);
 
