@@ -10,6 +10,7 @@ import {
   ProjectScreen,
   StepsScreen,
   SummaryScreen,
+  RescueScreen,
   TimerScreen,
   useAnchorFlow,
   WrapupScreen,
@@ -192,6 +193,7 @@ export default function App(): JSX.Element {
           !showHome &&
           flow.screen.name !== 'steps' &&
           flow.screen.name !== 'timer' &&
+          flow.screen.name !== 'rescue' &&
           flow.screen.name !== 'wrapup' &&
           flow.screen.name !== 'dayview' &&
           flow.screen.name !== 'project'
@@ -244,6 +246,12 @@ export default function App(): JSX.Element {
             onStuck={flow.stuck}
             onFinish={() => flow.finishStep(false)}
             onLogRough={() => flow.finishStep(true)}
+          />
+        ) : flow.screen.name === 'rescue' ? (
+          <RescueScreen
+            screen={flow.screen}
+            onAccept={flow.acceptRescue}
+            onSkip={() => void flow.logOutcome('skipped')}
           />
         ) : flow.screen.name === 'outcome' ? (
           <OutcomeScreen screen={flow.screen} onLog={flow.logOutcome} />
