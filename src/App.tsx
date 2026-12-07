@@ -5,6 +5,7 @@ import {
   ActiveSessionBanner,
   ActiveTaskDialog,
   CheckinScreen,
+  DayViewScreen,
   OutcomeScreen,
   ProjectScreen,
   StepsScreen,
@@ -23,6 +24,12 @@ import {
 import { inspectPayload } from './llm/breakdown';
 import { remainingMs } from './timer';
 import type { OutboundPayload } from './privacy/masking';
+
+/** Midnight of today in local time (for the day view's "today" check). */
+function startOfToday(): number {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
 
 export default function App(): JSX.Element {
   const {
@@ -189,6 +196,7 @@ export default function App(): JSX.Element {
               onPick={flow.pickEnergy}
               onStartTask={flow.startTaskText}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
+              onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
               projects={projects}
               tasks={tasks}
@@ -208,6 +216,7 @@ export default function App(): JSX.Element {
               onPick={flow.pickEnergy}
               onStartTask={flow.startTaskText}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
+              onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
               projects={projects}
               tasks={tasks}
@@ -219,6 +228,7 @@ export default function App(): JSX.Element {
             onPick={flow.pickEnergy}
             onStartTask={flow.startTaskText}
             onOpenProject={(projectId) => flow.setScreenProject(projectId)}
+            onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
             rows={rows}
             projects={projects}
             tasks={tasks}
@@ -281,6 +291,15 @@ export default function App(): JSX.Element {
             onBack={() => flow.goBack()}
           />
         )}
+        {flow.screen.name === 'dayview' && (
+          <DayViewScreen
+            screen={flow.screen}
+            rows={rows}
+            tasks={tasks}
+            isToday={flow.screen.dayStart === startOfToday()}
+            onBack={() => flow.goBack()}
+          />
+        )}
       </main>
       <footer className="pb-4">
         {/* 2.2 win 1: no numbers during a focus session — metrics are a
@@ -307,4 +326,5 @@ export default function App(): JSX.Element {
     </div>
   );
 }
+
 

@@ -15,7 +15,8 @@ export type Screen =
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
   | { name: 'summary'; taskText: string; totalMinutes: number; stepsDone: number; stepCount: number; rescuedCount: number }
   | { name: 'wrapup' }
-  | { name: 'project'; projectId: number };
+  | { name: 'project'; projectId: number }
+  | { name: 'dayview'; dayStart: number };
 
 const RESCUE_SECONDS = 120; // the 2-minute micro-action
 
@@ -33,6 +34,7 @@ export function CheckinScreen({
   onPick,
   onStartTask,
   onOpenProject,
+  onPickDay,
   rows,
   projects,
   tasks,
@@ -43,6 +45,8 @@ export function CheckinScreen({
   onStartTask: (title: string) => void;
   /** Tap a project card header -> open the project's task list. */
   onOpenProject: (projectId: number) => void;
+  /** Tap a day in the week strip -> open the read-only day view. */
+  onPickDay: (dayStart: number) => void;
   rows: SessionRow[];
   projects: ProjectRow[];
   tasks: TaskRow[];
@@ -71,7 +75,7 @@ export function CheckinScreen({
           </div>
         </div>
       </div>
-      <WeekStrip rows={rows} />
+      <WeekStrip rows={rows} onPickDay={onPickDay} />
       {projectsWithTasks.length > 0 && (
         <>
           <h2 className="mt-8 text-lg font-semibold">Your projects</h2>
@@ -868,6 +872,89 @@ export function ProjectScreen({
   );
 }
 
+/** Read-only day view opened from the week strip. Lists that day's
+ *  sessions; today additionally lists open tasks. Empty days say
+ *  "No sessions this day." — never a failure state, no streak shame. */
+export function DayViewScreen({
+  screen,
+  rows,
+  tasks,
+  isToday,
+  onBack,
+}: {
+  screen: Extract<Screen, { name: 'dayview' }>;
+  rows: SessionRow[];
+  tasks: TaskRow[];
+  isToday: boolean;
+  onBack: () => void;
+}): JSX.Element {
+  const dayStart = screen.dayStart;
+  const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+  const daySessions = rows.filter((r) => r.startedAt >= dayStart && r.startedAt < dayEnd);
+  const dateLabel = new Date(dayStart).toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+  const completedSteps = daySessions.filter(
+    (r) => r.outcome === 'done' || r.outcome === 'partly_done',
+  ).length;
+  const totalMinutes = daySessions.reduce((sum, r) => sum + (r.actualMinutes ?? 0), 0);
+  const openTasks = isToday ? tasks.filter((t) => t.status === 'open') : [];
+  return (
+    <div className="px-4 py-6">
+      <button
+        type="button"
+        onClick={onBack}
+        className="flex items-center gap-2 text-sm text-coolslate"
+      >
+        ← Home
+      </button>
+      <h1 className="mt-3 text-xl font-semibold">{isToday ? 'Today' : dateLabel}</h1>
+      {daySessions.length > 0 && (
+        <p className="mt-1 text-sm text-coolslate">
+          {completedSteps} step{completedSteps === 1 ? '' : 's'} completed · {totalMinutes} min
+          focused
+        </p>
+      )}
+      <div className="mt-4 space-y-2">
+        {daySessions.length === 0 && (
+          <p className="rounded-2xl bg-cloud px-4 py-3 text-sm text-coolslate">
+            No sessions this day.
+          </p>
+        )}
+        {daySessions.map((r) => (
+          <div key={r.id} className="rounded-2xl bg-cloud px-4 py-3">
+            <div className="text-sm font-medium text-ink">{r.taskText}</div>
+            <div className="mt-0.5 text-xs text-coolslate">
+              {r.stepText}
+              {(r.actualMinutes ?? 0) > 0 && ` · ${r.actualMinutes} min`}
+              {r.outcome !== undefined && ` · ${OUTCOME_COPY[r.outcome]}`}
+              {r.wasRescued && ' · rescued'}
+            </div>
+          </div>
+        ))}
+        {openTasks.length > 0 && (
+          <>
+            <p className="pt-2 text-xs uppercase tracking-wide text-coolslate">Still open</p>
+            {openTasks.map((t) => (
+              <div key={t.id} className="rounded-2xl bg-ice/40 px-4 py-3">
+                <div className="text-sm font-medium text-ink">{t.title}</div>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const OUTCOME_COPY: Record<Outcome, string> = {
+  done: 'done',
+  partly_done: 'partly done',
+  skipped: 'skipped',
+};
+
 // ---------------------------------------------------------------------------
 // Flow controller wiring the screens to the store
 // ---------------------------------------------------------------------------
@@ -1231,6 +1318,11 @@ export function useAnchorFlow(
     setScreen({ name: 'project', projectId });
   }, []);
 
+  /** From the week strip: open the read-only day view. */
+  const setScreenDay = useCallback((dayStart: number) => {
+    setScreen({ name: 'dayview', dayStart });
+  }, []);
+
   /** Hard reset of the flow to the check-in screen (e.g. after a Demo Mode
    *  toggle, so the user never lands mid-session on stale data). */
   const resetFlow = useCallback(() => {
@@ -1282,6 +1374,7 @@ export function useAnchorFlow(
             nextStepIndex: prev.stepIndex,
           };
         case 'project':
+        case 'dayview':
           return { name: 'checkin' };
         default:
           return prev;
@@ -1373,6 +1466,7 @@ export function useAnchorFlow(
     setScreenTask,
     setScreenWrapup,
     setScreenProject,
+    setScreenDay,
     resetFlow,
   };
 }

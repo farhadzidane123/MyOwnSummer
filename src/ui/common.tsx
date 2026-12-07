@@ -24,8 +24,16 @@ export function greetingFor(hour: number): string {
 }
 
 /** Week strip: M–S with dates, today circled, a dot under days with
- *  finished sessions. Quiet progress, no streak shame. */
-export function WeekStrip({ rows }: { rows: SessionRow[] }): JSX.Element {
+ *  finished sessions. Quiet progress, no streak shame. Each day is
+ *  tappable and opens the read-only day view. */
+export function WeekStrip({
+  rows,
+  onPickDay,
+}: {
+  rows: SessionRow[];
+  /** (dayStartTimestamp) — midnight of the tapped day. */
+  onPickDay: (dayStart: number) => void;
+}): JSX.Element {
   const now = new Date();
   const monday = new Date(now);
   monday.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // 0 = Monday
@@ -43,16 +51,26 @@ export function WeekStrip({ rows }: { rows: SessionRow[] }): JSX.Element {
         d.setDate(monday.getDate() + i);
         const isToday = d.toDateString() === todayStr;
         const active = activeDays.has(d.toDateString());
+        const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const future = dayStart > now.getTime();
         return (
           <div key={`${label}-${i}`} className="flex flex-col items-center gap-1">
             <div className="text-xs text-coolslate">{label}</div>
-            <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full text-sm tabular-nums ${
-                isToday ? 'bg-teal font-semibold text-cloud' : 'text-coolslate'
-              }`}
+            <button
+              type="button"
+              onClick={() => onPickDay(dayStart)}
+              disabled={future}
+              aria-label={`View ${d.toDateString()}`}
+              className={`flex h-8 w-8 items-center justify-center rounded-full text-sm tabular-nums active:scale-95 ${
+                isToday
+                  ? 'bg-teal font-semibold text-cloud'
+                  : active
+                    ? 'font-medium text-ink hover:bg-ice'
+                    : 'text-coolslate hover:bg-ice'
+              } ${future ? 'opacity-30' : ''}`}
             >
               {d.getDate()}
-            </div>
+            </button>
             <div className={`h-1 w-1 rounded-full ${active ? 'bg-teal' : 'bg-transparent'}`} />
           </div>
         );
