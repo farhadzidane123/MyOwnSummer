@@ -4,6 +4,7 @@ import { useAnchorStore, type DemoState } from './store';
 import {
   CheckinScreen,
   OutcomeScreen,
+  ProjectScreen,
   StepsScreen,
   SummaryScreen,
   TaskScreen,
@@ -115,6 +116,7 @@ export default function App(): JSX.Element {
           <CheckinScreen
             onPick={flow.pickEnergy}
             onStartTask={flow.startTaskText}
+            onOpenProject={(projectId) => flow.setScreenProject(projectId)}
             rows={rows}
             projects={projects}
             tasks={tasks}
@@ -166,6 +168,16 @@ export default function App(): JSX.Element {
         )}
         {flow.screen.name === 'wrapup' && (
           <WrapupScreen onComeBack={() => flow.setScreenTask()} />
+        )}
+        {flow.screen.name === 'project' && (
+          <ProjectScreen
+            screen={flow.screen}
+            project={projects.find((p) => p.id === (flow.screen as { projectId: number }).projectId)}
+            tasks={tasks}
+            rows={rows}
+            onStartTask={flow.startTaskText}
+            onBack={() => flow.goBack()}
+          />
         )}
       </main>
       <footer className="pb-4">

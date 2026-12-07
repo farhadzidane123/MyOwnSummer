@@ -14,7 +14,8 @@ export type Screen =
   | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
   | { name: 'summary'; taskText: string; totalMinutes: number; stepsDone: number; stepCount: number; rescuedCount: number }
-  | { name: 'wrapup' };
+  | { name: 'wrapup' }
+  | { name: 'project'; projectId: number };
 
 const RESCUE_SECONDS = 120; // the 2-minute micro-action
 
@@ -31,6 +32,7 @@ function formatMinutes(mins: number): string {
 export function CheckinScreen({
   onPick,
   onStartTask,
+  onOpenProject,
   rows,
   projects,
   tasks,
@@ -39,6 +41,8 @@ export function CheckinScreen({
   onPick: (e: EnergyLevel) => void;
   /** Tap an open project task -> jump straight into the step flow. */
   onStartTask: (title: string) => void;
+  /** Tap a project card header -> open the project's task list. */
+  onOpenProject: (projectId: number) => void;
   rows: SessionRow[];
   projects: ProjectRow[];
   tasks: TaskRow[];
@@ -49,9 +53,9 @@ export function CheckinScreen({
     { value: 'medium', label: 'Medium', hint: 'okay, could focus' },
     { value: 'high', label: 'High', hint: 'ready to go' },
   ];
-  const openTasks = tasks.filter((t) => t.status === 'open');
+  // ALL tasks (open + done) feed the aggregate; only open ones are tappable.
   const projectsWithTasks = projects
-    .map((p) => ({ project: p, tasks: openTasks.filter((t) => t.projectsId === p.id) }))
+    .map((p) => ({ project: p, tasks: tasks.filter((t) => t.projectsId === p.id) }))
     .filter((g) => g.tasks.length > 0);
   return (
     <div className="px-4 py-6">
@@ -72,28 +76,57 @@ export function CheckinScreen({
         <>
           <h2 className="mt-8 text-lg font-semibold">Your projects</h2>
           <div className="mt-3 space-y-3">
-            {projectsWithTasks.map(({ project, tasks: groupTasks }) => (
-              <div key={project.id} className="rounded-2xl bg-cloud p-4">
-                <div className="flex items-baseline justify-between">
-                  <div className="font-semibold text-ink">{project.name}</div>
-                  <div className="text-xs text-coolslate">
-                    {groupTasks.length} open
+            {projectsWithTasks.map(({ project, tasks: groupTasks }) => {
+              // Aggregate progress: sessions whose taskText matches any
+              // task title in this group. Sessions predate the tasks store
+              // (v2 data), so title matching is the join — and the only
+              // stable identifier carried through the step flow.
+              const titles = new Set(groupTasks.map((t) => t.title));
+              const groupSessions = rows.filter(
+                (r) => titles.has(r.taskText) && !r.simulated,
+              );
+              const focusedMinutes = groupSessions.reduce(
+                (sum, r) => sum + (r.actualMinutes ?? 0),
+                0,
+              );
+              const completedSteps = groupSessions.filter(
+                (r) => r.outcome === 'done' || r.outcome === 'partly_done',
+              ).length;
+              const openCount = groupTasks.filter((t) => t.status === 'open').length;
+              const doneCount = groupTasks.length - openCount;
+              return (
+                <div key={project.id} className="rounded-2xl bg-cloud p-4">
+                  <button
+                    type="button"
+                    onClick={() => project.id !== undefined && onOpenProject(project.id)}
+                    className="flex w-full items-baseline justify-between text-left"
+                  >
+                    <span className="font-semibold text-ink">{project.name}</span>
+                    <span className="text-xs text-teal">{openCount} open</span>
+                  </button>
+                  {/* Aggregate progress from real session rows. */}
+                  <div className="mt-1 flex gap-4 text-xs text-coolslate">
+                    <span>{focusedMinutes} min focused</span>
+                    <span>{completedSteps} steps done</span>
+                    {doneCount > 0 && <span>{doneCount} task{doneCount === 1 ? '' : 's'} finished</span>}
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {groupTasks
+                      .filter((t) => t.status === 'open')
+                      .map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => onStartTask(t.title)}
+                          className="w-full rounded-xl bg-mist px-3 py-2 text-left text-sm text-ink active:bg-ice"
+                        >
+                          {t.title}
+                        </button>
+                      ))}
                   </div>
                 </div>
-                <div className="mt-2 space-y-1">
-                  {groupTasks.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => onStartTask(t.title)}
-                      className="w-full rounded-xl bg-mist px-3 py-2 text-left text-sm text-ink active:bg-ice"
-                    >
-                      {t.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -657,6 +690,87 @@ export function WrapupScreen({ onComeBack }: { onComeBack: () => void }): JSX.El
   );
 }
 
+export function ProjectScreen({
+  screen,
+  project,
+  tasks,
+  rows,
+  onStartTask,
+  onBack,
+}: {
+  screen: Extract<Screen, { name: 'project' }>;
+  project: ProjectRow | undefined;
+  tasks: TaskRow[];
+  rows: SessionRow[];
+  onStartTask: (title: string) => void;
+  onBack: () => void;
+}): JSX.Element {
+  const groupTasks = tasks
+    .filter((t) => t.projectsId === screen.projectId)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  // Per-task progress from matching session rows (title join).
+  const minutesFor = (title: string) =>
+    rows.filter((r) => r.taskText === title && !r.simulated).reduce(
+      (sum, r) => sum + (r.actualMinutes ?? 0),
+      0,
+    );
+  const totalMinutes = groupTasks.reduce((sum, t) => sum + minutesFor(t.title), 0);
+  const doneCount = groupTasks.filter((t) => t.status === 'done').length;
+  return (
+    <div className="px-4 py-6">
+      <button
+        type="button"
+        onClick={onBack}
+        className="flex items-center gap-2 text-sm text-coolslate"
+      >
+        ← Home
+      </button>
+      <h1 className="mt-3 text-xl font-semibold">{project?.name ?? 'Project'}</h1>
+      <p className="mt-1 text-sm text-coolslate">
+        {groupTasks.length} task{groupTasks.length === 1 ? '' : 's'} · {doneCount} done ·{' '}
+        {totalMinutes} min focused
+      </p>
+      <div className="mt-4 space-y-2">
+        {groupTasks.length === 0 && (
+          <p className="text-sm text-coolslate">No tasks in this project yet.</p>
+        )}
+        {groupTasks.map((t) => {
+          const done = t.status === 'done';
+          const mins = minutesFor(t.title);
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => !done && onStartTask(t.title)}
+              disabled={done}
+              className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left ${
+                done ? 'bg-ice/50 opacity-60' : 'bg-cloud active:bg-ice'
+              }`}
+            >
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 text-xs ${
+                  done ? 'border-teal bg-teal text-cloud' : 'border-ice text-coolslate'
+                }`}
+              >
+                {done ? '✓' : ''}
+              </span>
+              <span className="flex-1">
+                <span className={`block text-sm font-medium ${done ? 'text-coolslate' : 'text-ink'}`}>
+                  {t.title}
+                </span>
+                {mins > 0 && (
+                  <span className="block text-xs text-coolslate">{mins} min focused</span>
+                )}
+              </span>
+              {!done && <span className="text-xs text-teal">Start</span>}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Flow controller wiring the screens to the store
 // ---------------------------------------------------------------------------
@@ -988,6 +1102,11 @@ export function useAnchorFlow(
     setScreen({ name: 'wrapup' });
   }, []);
 
+  /** From home: open a project's task list (detail view). */
+  const setScreenProject = useCallback((projectId: number) => {
+    setScreen({ name: 'project', projectId });
+  }, []);
+
   /** Hard reset of the flow to the check-in screen (e.g. after a Demo Mode
    *  toggle, so the user never lands mid-session on stale data). */
   const resetFlow = useCallback(() => {
@@ -1037,6 +1156,8 @@ export function useAnchorFlow(
             source: prev.source,
             nextStepIndex: prev.stepIndex,
           };
+        case 'project':
+          return { name: 'checkin' };
         default:
           return prev;
       }
@@ -1060,6 +1181,7 @@ export function useAnchorFlow(
     canGoBack: screen.name !== 'checkin',
     setScreenTask,
     setScreenWrapup,
+    setScreenProject,
     resetFlow,
   };
 }
