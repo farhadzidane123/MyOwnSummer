@@ -3,6 +3,7 @@ import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow, ActiveSessionRow } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
+import type { ClassifiedMessage } from '../llm/classify';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
 import { TodayStats, WeekStrip, greetingFor } from './common';
 import type { DemoState } from '../store';
@@ -30,13 +31,81 @@ function formatMinutes(mins: number): string {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
+/** Confirm chip for a classified message: shows the parsed task (and
+ *  project assignment), Start, and one-tap edit. */
+function ParsedChip({
+  task,
+  project,
+  onConfirm,
+  onEdit,
+}: {
+  task: string;
+  project: string | null;
+  onConfirm: () => void;
+  onEdit: (task: string) => void;
+}): JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task);
+  return (
+    <div className="rounded-2xl bg-cloud p-3">
+      {editing ? (
+        <div className="flex items-center gap-2">
+          <input
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            className="flex-1 rounded-xl bg-mist px-3 py-2 text-sm text-ink outline-none focus:ring-2 focus:ring-teal"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(false);
+              if (draft.trim()) onEdit(draft.trim());
+            }}
+            className="rounded-xl bg-teal px-3 py-2 text-sm font-medium text-cloud"
+          >
+            Start
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3">
+          <span className="min-w-0 flex-1 text-sm text-ink">
+            Task: <span className="font-medium">“{task}”</span>
+            {project && (
+              <span className="text-teal">
+                {' '}
+                → {project}
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="text-xs text-coolslate underline-offset-4 hover:underline"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="rounded-xl bg-teal px-4 py-1.5 text-sm font-semibold text-cloud"
+          >
+            Start
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CheckinScreen({
   onStartTask,
   onOpenProject,
   onPickDay,
-  onSend,
-  rows,
+  onClassify,
+  onAssignProject,
   projects,
+  rows,
   tasks,
   demoState,
 }: {
@@ -46,15 +115,38 @@ export function CheckinScreen({
   onOpenProject: (projectId: number) => void;
   /** Tap a day in the week strip -> open the read-only day view. */
   onPickDay: (dayStart: number) => void;
-  /** Chat-style submit: the message becomes the task text and the flow
-   *  starts immediately (replaces the old energy check-in tap). */
-  onSend: (taskText: string) => void;
-  rows: SessionRow[];
+  /** Classify the raw message (LLM with local-heuristic fallback); returns
+   *  the parsed result used to render confirm chips. */
+  onClassify: (taskText: string) => Promise<ClassifiedMessage>;
+  /** File a confirmed task into a project by name (no-op when null). */
+  onAssignProject: (taskText: string, project: string | null) => void;
   projects: ProjectRow[];
+  rows: SessionRow[];
   tasks: TaskRow[];
   demoState: DemoState;
 }): JSX.Element {
   const [draft, setDraft] = useState('');
+  /** Parsed-but-unconfirmed message awaiting the user's go-ahead. */
+  const [parsed, setParsed] = useState<ClassifiedMessage | null>(null);
+  const [classifying, setClassifying] = useState(false);
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    setDraft('');
+    setClassifying(true);
+    setParsed(null);
+    const result = await onClassify(text);
+    setParsed(result);
+    setClassifying(false);
+  };
+
+  /** Confirm a parsed task: file it into the project (if any) and start. */
+  const confirmTask = (taskText: string, project: string | null) => {
+    setParsed(null);
+    onStartTask(taskText);
+    onAssignProject(taskText, project);
+  };
   // ALL tasks (open + done) feed the aggregate; only open ones are tappable.
   const projectsWithTasks = projects
     .map((p) => ({ project: p, tasks: tasks.filter((t) => t.projectsId === p.id) }))
@@ -133,18 +225,51 @@ export function CheckinScreen({
           </div>
         </>
       )}
-      {/* Chat-style entry: the message IS the task. Send goes straight
-          into the breakdown flow — the energy check-in is retired (energy
-          stays 'medium' in rows; a felt tag on the outcome carries the
-          low-energy signal for the profile). */}
+      {/* Chat-style entry: the message IS the task. Send classifies it
+          first; the parsed result shows as confirm chip(s) with one-tap
+          edit before the breakdown starts. */}
+      {classifying && (
+        <p className="mt-6 animate-pulse text-sm text-coolslate">Reading your message…</p>
+      )}
+      {parsed && (
+        <div className="mt-6 space-y-2">
+          {parsed.intent === 'single' ? (
+            <ParsedChip
+              task={parsed.tasks[0] ?? ''}
+              project={parsed.project}
+              onConfirm={() => confirmTask(parsed.tasks[0] ?? '', parsed.project)}
+              onEdit={(task) => confirmTask(task, parsed.project)}
+            />
+          ) : (
+            <>
+              <p className="text-xs uppercase tracking-wide text-coolslate">
+                Look like a few tasks — start one:
+              </p>
+              {parsed.tasks.map((t) => (
+                <ParsedChip
+                  key={t}
+                  task={t}
+                  project={parsed.project}
+                  onConfirm={() => confirmTask(t, parsed.project)}
+                  onEdit={(task) => confirmTask(task, parsed.project)}
+                />
+              ))}
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setParsed(null)}
+            className="text-sm text-coolslate underline-offset-4 hover:underline"
+          >
+            Discard
+          </button>
+        </div>
+      )}
       <form
         className="mt-8"
         onSubmit={(e) => {
           e.preventDefault();
-          if (canSend) {
-            onSend(draft.trim());
-            setDraft('');
-          }
+          if (canSend) void send();
         }}
       >
         <div className="flex items-end gap-2 rounded-2xl bg-cloud p-2">
@@ -155,10 +280,7 @@ export function CheckinScreen({
               // Enter sends (Shift+Enter = newline) — chat convention.
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                if (canSend) {
-                  onSend(draft.trim());
-                  setDraft('');
-                }
+                if (canSend) void send();
               }
             }}
             rows={2}

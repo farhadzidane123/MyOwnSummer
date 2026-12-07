@@ -22,6 +22,7 @@ import {
   ProfileMetrics,
 } from './ui/common';
 import { inspectPayload } from './llm/breakdown';
+import { classifyMessage as classifyMessageLlm, heuristicClassify, type ClassifiedMessage } from './llm/classify';
 import { remainingMs } from './timer';
 import type { OutboundPayload } from './privacy/masking';
 
@@ -111,6 +112,31 @@ export default function App(): JSX.Element {
     });
   }, [demoBusy, demoState, setDemo, flow]);
 
+  /** Classify a chat message: LLM first, local heuristic on any failure —
+   *  worst case the whole message is one task (never blocks entry). */
+  const classifyMessage = useCallback(
+    async (taskText: string): Promise<ClassifiedMessage> => {
+      const names = projects.map((p) => p.name);
+      const llm = await classifyMessageLlm(taskText, names);
+      return llm ?? heuristicClassify(taskText, names);
+    },
+    [projects],
+  );
+
+  /** File a confirmed task into its classified project (no-op when null). */
+  const assignProject = useCallback(
+    (taskText: string, project: string | null) => {
+      if (!project) return;
+      const match = projects.find(
+        (p) => p.name.toLowerCase() === project.toLowerCase(),
+      );
+      if (match?.id !== undefined) {
+        void createTask({ projectsId: match.id, title: taskText, status: 'open' });
+      }
+    },
+    [projects, createTask],
+  );
+
   /** The banner's active session: the persisted one wins (it is refreshed
    *  when goHome persists the in-memory timer). */
   const bannerSession =
@@ -194,7 +220,8 @@ export default function App(): JSX.Element {
             )}
             <CheckinScreen
                             onStartTask={flow.startTaskText}
-              onSend={(taskText) => flow.startTaskText(taskText)}
+              onClassify={classifyMessage}
+              onAssignProject={assignProject}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
               onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
@@ -214,7 +241,8 @@ export default function App(): JSX.Element {
             />
             <CheckinScreen
                             onStartTask={flow.startTaskText}
-              onSend={(taskText) => flow.startTaskText(taskText)}
+              onClassify={classifyMessage}
+              onAssignProject={assignProject}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
               onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
@@ -226,7 +254,8 @@ export default function App(): JSX.Element {
         ) : flow.screen.name === 'checkin' ? (
           <CheckinScreen
                         onStartTask={flow.startTaskText}
-              onSend={(taskText) => flow.startTaskText(taskText)}
+              onClassify={classifyMessage}
+              onAssignProject={assignProject}
             onOpenProject={(projectId) => flow.setScreenProject(projectId)}
             onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
             rows={rows}
@@ -333,6 +362,7 @@ export default function App(): JSX.Element {
     </div>
   );
 }
+
 
 
 

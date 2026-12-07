@@ -26,6 +26,11 @@ const MAX_TASK_TEXT_LENGTH = 500;
 
 interface BreakdownRequest {
   taskText?: string;
+  /** 'breakdown' (default): stream steps. 'classify': non-streaming
+   *  intent classification — single task / multiple tasks / task+project. */
+  mode?: 'breakdown' | 'classify';
+  /** Known project names for project-assignment detection (classify only). */
+  projectNames?: string[];
   profile?: {
     timeEstimationMultiplier?: number;
     stallThreshold?: number;
@@ -79,6 +84,12 @@ export async function handleBreakdownPost(request: Request, env: ProxyEnv): Prom
     return json({ error: 'LLM proxy not configured' }, 503);
   }
 
+  // Classify mode: intent classification before breakdown. Non-streaming,
+  // small token cap; the client falls back to single-task on any failure.
+  if (body.mode === 'classify') {
+    return handleClassify(request, body, env, baseUrl);
+  }
+
   // The system prompt is built server-side from the client's data-only
   // fields. The client never controls the instruction text.
   const messages = [
@@ -125,6 +136,73 @@ export async function handleBreakdownPost(request: Request, env: ProxyEnv): Prom
       'Cache-Control': 'no-store',
     },
   });
+}
+
+/** Classify mode: single task / multiple tasks / task + project assignment.
+ *  Server-built prompt; the known project names ride along as data. */
+async function handleClassify(
+  request: Request,
+  body: BreakdownRequest,
+  env: ProxyEnv,
+  baseUrl: string,
+): Promise<Response> {
+  // Project names are data only (clamped: 20 names, 60 chars each).
+  const projectNames = (body.projectNames ?? [])
+    .filter((n) => typeof n === 'string')
+    .slice(0, 20)
+    .map((n) => n.slice(0, 60));
+
+  const system = [
+    'You classify a short message from a task app user into exactly one JSON object.',
+    'Classes:',
+    '- {"intent":"single","task":"<the task>","project":null} — one task, no project.',
+    '- {"intent":"multi","tasks":["<task 1>","<task 2>"],"project":null} — the message contains 2+ separate tasks that should be offered separately.',
+    '- {"intent":"single","task":"<the task>","project":"<name>"} — one task with a project assignment (e.g. "add to Biology: write abstract").',
+    `Known projects: ${projectNames.length > 0 ? projectNames.join(', ') : '(none yet)'}.`,
+    'Rules: split "write abstract and do laundry" into two tasks. Match project names case-insensitively to the known list; use the canonical spelling. Never invent a project not in the list. Keep tasks verbatim (trimmed). Return ONLY the JSON object, no prose.',
+  ].join('\n');
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.LLM_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: env.LLM_MODEL ?? 'gpt-4o-mini',
+        stream: false,
+        temperature: 0,
+        max_tokens: 200,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: body.taskText },
+        ],
+      }),
+      signal: request.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return json({ error: 'client cancelled' }, 499);
+    }
+    return json({ error: 'upstream fetch failed' }, 502);
+  }
+  if (!upstream.ok) {
+    return json({ error: `upstream ${upstream.status}` }, 502);
+  }
+
+  // Best-effort parse: the client treats any malformed output as a
+  // single-task fallback, so we pass the text through for it to validate.
+  try {
+    const data = (await upstream.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const text = data.choices?.[0]?.message?.content ?? '';
+    return json({ raw: text }, 200);
+  } catch {
+    return json({ error: 'unparseable upstream response' }, 502);
+  }
 }
 
 /**
