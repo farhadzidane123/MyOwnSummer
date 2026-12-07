@@ -216,6 +216,18 @@ export function TimerScreen({
   );
 }
 
+const OBSTACLE_WORDS: Record<Exclude<Obstacle, 'other'>, string> = {
+  too_big: 'too big',
+  distracted: 'distracted',
+  unclear: 'unclear',
+  tired: 'tired',
+  interrupted: 'interrupted',
+  no_time: 'short on time',
+};
+
+/** Outcome order also sets the pre-selected "mostly ___" word. */
+const OUTCOME_ORDER: Outcome[] = ['done', 'partly_done', 'skipped'];
+
 export function OutcomeScreen({
   screen,
   onLog,
@@ -223,44 +235,81 @@ export function OutcomeScreen({
   screen: Extract<Screen, { name: 'outcome' }>;
   onLog: (outcome: Outcome, obstacle?: Obstacle) => void;
 }): JSX.Element {
-  // 1.7: obstacle is a toggle chosen BEFORE the outcome tap, and travels
-  // with whichever outcome the user picks (never a hardcoded 'done').
+  // 1.7: the obstacle is chosen AFTER the outcome, in a single fill-in-the-
+  // blank sentence ("I got ___") — one decision, not a 6-way grid.
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [obstacle, setObstacle] = useState<Obstacle | null>(null);
+
+  if (outcome === null) {
+    return (
+      <div className="px-4 py-10">
+        <h1 className="text-xl font-semibold">How did the step go?</h1>
+        <p className="mt-1 text-sm text-stone-400">One tap — that's the whole diary.</p>
+        <div className="mt-6 space-y-3">
+          {OUTCOME_ORDER.map((o) => (
+            <button
+              key={o}
+              type="button"
+              onClick={() => setOutcome(o)}
+              className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-lg font-medium active:bg-stone-700"
+            >
+              {o === 'done' ? 'Done' : o === 'partly_done' ? 'Partly done' : 'Skipped it'}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // Fill-in-the-blank: one sentence, one blank, one tap. Options never
+  // parade in front of someone mid-paralysis.
+  const doneFlow = outcome === 'done' && obstacle === null;
   return (
     <div className="px-4 py-10">
-      <h1 className="text-xl font-semibold">How did the step go?</h1>
-      <p className="mt-1 text-sm text-stone-400">One tap — that's the whole diary.</p>
-      <div className="mt-6 space-y-3">
-        {(['done', 'partly_done', 'skipped'] as Outcome[]).map((o) => (
-          <button
-            key={o}
-            type="button"
-            onClick={() => onLog(o, obstacle ?? undefined)}
-            className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-lg font-medium active:bg-stone-700"
-          >
-            {o === 'done' ? 'Done' : o === 'partly_done' ? 'Partly done' : 'Skipped it'}
-          </button>
-        ))}
-      </div>
-      <p className="mt-6 text-xs uppercase tracking-wide text-stone-500">Optional: what blocked you?</p>
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        {(['too_big', 'distracted', 'unclear', 'tired', 'interrupted', 'no_time'] as Obstacle[]).map(
-          (ob) => (
+      <h1 className="text-xl font-semibold">Why?</h1>
+      <p className="mt-4 text-lg leading-relaxed text-stone-200">
+        {outcome === 'done' && 'I finished, but honestly I felt '}
+        {outcome === 'partly_done' && 'I stopped partly because it felt '}
+        {outcome === 'skipped' && 'I skipped it because it felt '}
+        <span
+          className={`font-semibold ${
+            obstacle ? 'rounded bg-amber-600/90 px-1.5 text-stone-50' : 'text-stone-400'
+          }`}
+        >
+          {obstacle && obstacle !== 'other' ? OBSTACLE_WORDS[obstacle] : '____'}
+        </span>
+        .
+      </p>
+      <div className="mt-6 flex flex-wrap gap-2">
+        {(Object.keys(OBSTACLE_WORDS) as Exclude<Obstacle, 'other'>[])
+          .filter((ob) => (outcome === 'skipped' ? ob !== 'no_time' : true))
+          .map((ob) => (
             <button
               key={ob}
               type="button"
-              onClick={() => setObstacle((cur) => (cur === ob ? null : ob))}
+              onClick={() => {
+                setObstacle(ob);
+                onLog(outcome, ob);
+              }}
               className={`rounded-xl px-3 py-2 text-sm ${
                 obstacle === ob
                   ? 'bg-amber-600 text-stone-50'
-                  : 'bg-stone-800/60 text-stone-300'
+                  : 'bg-stone-800/60 text-stone-300 active:bg-stone-700'
               }`}
             >
-              {ob.replace('_', ' ')}
+              {OBSTACLE_WORDS[ob]}
             </button>
-          ),
-        )}
+          ))}
       </div>
+      {doneFlow && (
+        <button
+          type="button"
+          onClick={() => onLog(outcome)}
+          className="mt-6 w-full rounded-2xl bg-emerald-600 px-5 py-4 text-lg font-semibold"
+        >
+          It went fine — next step
+        </button>
+      )}
     </div>
   );
 }
@@ -292,6 +341,10 @@ export function useAnchorFlow(
   const stallReasonsRef = useRef<StallReason[]>([]);
   /** In-flight guard: a double-tapped outcome button must not insert twice. */
   const loggingRef = useRef(false);
+  /** Latest timer-screen state for the row write. React StrictMode
+   *  double-invokes setState updaters, so DB writes must NEVER happen
+   *  inside an updater — they schedule from here (once per tap). */
+  const pendingStallRowRef = useRef<SessionRow | null>(null);
 
   const pickEnergy = useCallback((e: EnergyLevel) => {
     setEnergy(e);
@@ -391,6 +444,8 @@ export function useAnchorFlow(
         }
 
         const partial: SessionRow = {
+          // id set only when updating the existing stalled row; addSession
+          // strips undefined and lets autoIncrement assign a fresh key.
           id: stalledRowRef.current?.id,
           startedAt: prev.startedAt,
           hourOfDay: new Date(prev.startedAt).getHours(),
@@ -407,9 +462,10 @@ export function useAnchorFlow(
           stepCount: prev.steps.length,
           wasRescued: true,
         };
-        void addRow(partial).then((saved) => {
-          stalledRowRef.current = saved;
-        });
+        // Schedule the DB write OUTSIDE the updater (once per tap): React
+        // StrictMode double-invokes updaters, and a write inside would
+        // insert duplicate partial rows.
+        pendingStallRowRef.current = partial;
 
         return {
           ...prev,
@@ -419,6 +475,14 @@ export function useAnchorFlow(
           stallReasons: [...stallReasonsRef.current],
         };
       });
+      // The updater may run twice (StrictMode); the ref is idempotent so
+      // exactly one write is scheduled per tap.
+      if (pendingStallRowRef.current) {
+        void addRow(pendingStallRowRef.current).then((saved) => {
+          stalledRowRef.current = saved;
+        });
+        pendingStallRowRef.current = null;
+      }
       setRescueUsed(true);
     },
     [energy, addRow],
@@ -480,6 +544,7 @@ export function useAnchorFlow(
         stallSecondsRef.current = 0;
         stallReasonsRef.current = [];
         stalledRowRef.current = null;
+        pendingStallRowRef.current = null;
         originalEstimateRef.current = null;
         setRescueUsed(false);
 
@@ -512,6 +577,7 @@ export function useAnchorFlow(
     stallSecondsRef.current = 0;
     stallReasonsRef.current = [];
     stalledRowRef.current = null;
+    pendingStallRowRef.current = null;
     originalEstimateRef.current = null;
     setRescueUsed(false);
     setStreaming(false);
