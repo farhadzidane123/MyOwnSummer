@@ -47,6 +47,7 @@ export default function App(): JSX.Element {
     createProject,
     createTask,
     setTaskDone,
+    updateNotes,
     saveActiveSession,
     setSessionHeld,
     clearSession,
@@ -289,6 +290,14 @@ export default function App(): JSX.Element {
             rows={rows}
             onStartTask={flow.startTaskText}
             onBack={() => flow.goBack()}
+            onNotesChange={(notes) => {
+              const pid = (flow.screen as { projectId: number }).projectId;
+              void updateNotes(pid, notes);
+            }}
+            onPromoteNote={(title) => {
+              const pid = (flow.screen as { projectId: number }).projectId;
+              void createTask({ projectsId: pid, title, status: 'open' });
+            }}
           />
         )}
         {flow.screen.name === 'dayview' && (

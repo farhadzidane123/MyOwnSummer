@@ -24,6 +24,7 @@ import {
   openDB,
   putActiveSession,
   putSession,
+  updateProjectNotes,
   updateTaskStatus,
   type AnchorDB,
   type SessionRow,
@@ -76,8 +77,24 @@ describe('v3 projects & tasks stores', () => {
     await expect(updateTaskStatus(db, 999, 'done')).resolves.toBeUndefined();
   });
 
-  it('exposes version 4', () => {
-    expect(DB_VERSION).toBe(4);
+  it('exposes version 5', () => {
+    expect(DB_VERSION).toBe(5);
+  });
+});
+
+describe('v5 project notes', () => {
+  it('persists notes on a project (round-trip + clear)', async () => {
+    const project = await addProject(db, 'Notes project');
+    await updateProjectNotes(db, project.id!, '# Ideas\n- first thing\nplain line');
+    const stored = (await getProjects(db))[0];
+    expect(stored?.notes).toBe('# Ideas\n- first thing\nplain line');
+
+    await updateProjectNotes(db, project.id!, '');
+    expect((await getProjects(db))[0]?.notes).toBe('');
+  });
+
+  it('is a no-op for a missing project id', async () => {
+    await expect(updateProjectNotes(db, 999, 'notes')).resolves.toBeUndefined();
   });
 });
 
@@ -146,7 +163,7 @@ describe('v2 -> v4 migration', () => {
 
     // Reopen at v4: onupgradeneeded runs the full migration chain.
     const upgraded = await openDB();
-    expect(upgraded.version).toBe(4);
+    expect(upgraded.version).toBe(5);
 
     // Legacy data survived.
     const sessions = await getSessions(upgraded);
@@ -223,3 +240,4 @@ describe('putSession', () => {
     expect(all).toHaveLength(1);
   });
 });
+

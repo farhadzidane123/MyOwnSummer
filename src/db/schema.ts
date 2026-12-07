@@ -15,7 +15,7 @@ export type { Obstacle, Outcome, EnergyLevel, StallReason, SessionRow, MetaRow, 
 // ---------------------------------------------------------------------------
 
 export const DB_NAME = 'anchor-db';
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 export const STORE_SESSIONS = 'sessions';
 export const STORE_META = 'meta';
@@ -231,6 +231,20 @@ export async function addProject(db: AnchorDB, name: string): Promise<ProjectRow
     s.add(insert) as unknown as IDBRequest<number>,
   );
   return { ...insert, id };
+}
+
+/** Persist freeform notes on a project (v5). Read-then-put keeps the full
+ *  row; an empty string clears the field. */
+export async function updateProjectNotes(
+  db: AnchorDB,
+  id: number,
+  notes: string,
+): Promise<void> {
+  const row = await tx<ProjectRow | undefined>(db, STORE_PROJECTS, 'readonly', (s) => s.get(id));
+  if (!row) return;
+  await tx<unknown>(db, STORE_PROJECTS, 'readwrite', (s) =>
+    s.put({ ...row, notes }) as unknown as IDBRequest<unknown>,
+  );
 }
 
 export function getTasks(db: AnchorDB): Promise<TaskRow[]> {

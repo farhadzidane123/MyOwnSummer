@@ -20,13 +20,16 @@ export type Obstacle =
   | 'other';
 
 /** A named group of tasks (v3). Projects organize entry points, never
- *  interrupt the one-task-at-a-time flow. */
+ *  interrupt the one-task-at-a-time flow. v5: optional freeform notes. */
 export interface ProjectRow {
   /** Auto-increment key from IndexedDB. */
   id?: number;
   name: string;
   /** Epoch ms when the project was created. */
   createdAt: number;
+  /** Freeform notes (v5): line breaks, `#` headings, `-` bullets — plain
+   *  text, minimal markdown. Optional: omitted on pre-v5 rows. */
+  notes?: string;
 }
 
 /** A task belonging to a project (v3). Tapping one starts the step flow. */

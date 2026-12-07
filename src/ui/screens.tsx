@@ -798,6 +798,8 @@ export function ProjectScreen({
   rows,
   onStartTask,
   onBack,
+  onNotesChange,
+  onPromoteNote,
 }: {
   screen: Extract<Screen, { name: 'project' }>;
   project: ProjectRow | undefined;
@@ -805,7 +807,13 @@ export function ProjectScreen({
   rows: SessionRow[];
   onStartTask: (title: string) => void;
   onBack: () => void;
+  /** Persist notes (debounced by caller). */
+  onNotesChange: (notes: string) => void;
+  /** Promote a note line to an open task in this project. */
+  onPromoteNote: (title: string) => void;
 }): JSX.Element {
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [notesDraft, setNotesDraft] = useState('');
   const groupTasks = tasks
     .filter((t) => t.projectsId === screen.projectId)
     .sort((a, b) => b.createdAt - a.createdAt);
@@ -817,6 +825,25 @@ export function ProjectScreen({
     );
   const totalMinutes = groupTasks.reduce((sum, t) => sum + minutesFor(t.title), 0);
   const doneCount = groupTasks.filter((t) => t.status === 'done').length;
+  const notes = project?.notes ?? '';
+  // Checklist items: `- ` lines in the notes that are NOT already open tasks.
+  const existingTitles = new Set(groupTasks.map((t) => t.title));
+  const checklistItems = notes
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith('- '))
+    .map((l) => l.slice(2).trim())
+    .filter(Boolean);
+
+  const startEdit = () => {
+    setNotesDraft(notes);
+    setEditingNotes(true);
+  };
+  const saveNotes = () => {
+    onNotesChange(notesDraft);
+    setEditingNotes(false);
+  };
+
   return (
     <div className="px-4 py-6">
       <button
@@ -831,6 +858,107 @@ export function ProjectScreen({
         {groupTasks.length} task{groupTasks.length === 1 ? '' : 's'} · {doneCount} done ·{' '}
         {totalMinutes} min focused
       </p>
+
+      {/* Notes: plain textarea, minimal markdown rendered when saved.
+          Line breaks kept, `#` lines bold, `- ` lines become checklist. */}
+      <div className="mt-4 rounded-2xl bg-cloud p-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-ink">Notes</h2>
+          {!editingNotes && (
+            <button
+              type="button"
+              onClick={startEdit}
+              className="text-xs text-teal"
+            >
+              {notes ? 'Edit' : 'Add notes'}
+            </button>
+          )}
+        </div>
+        {editingNotes ? (
+          <>
+            <textarea
+              autoFocus
+              value={notesDraft}
+              onChange={(e) => setNotesDraft(e.target.value)}
+              rows={6}
+              placeholder={'Freeform notes.\n# headings render bold\n- lines become a checklist'}
+              className="mt-2 w-full resize-y rounded-xl bg-mist px-3 py-2 text-sm text-ink outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
+            />
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={saveNotes}
+                className="rounded-xl bg-teal px-4 py-2 text-sm font-medium text-cloud"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingNotes(false)}
+                className="rounded-xl bg-mist px-4 py-2 text-sm text-coolslate"
+              >
+                Cancel
+              </button>
+            </div>
+          </>
+        ) : notes ? (
+          <div className="mt-2 space-y-1">
+            {notes.split('\n').map((line, i) => {
+              const trimmed = line.trim();
+              if (trimmed.startsWith('# ')) {
+                return (
+                  <p key={i} className="pt-1 text-sm font-semibold text-ink">
+                    {trimmed.slice(2)}
+                  </p>
+                );
+              }
+              if (trimmed.startsWith('- ')) {
+                return (
+                  <p key={i} className="text-sm text-coolslate">
+                    • {trimmed.slice(2)}
+                  </p>
+                );
+              }
+              return trimmed ? (
+                <p key={i} className="text-sm leading-relaxed text-coolslate">
+                  {line}
+                </p>
+              ) : null;
+            })}
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-coolslate">No notes yet.</p>
+        )}
+      </div>
+
+      {/* Checklist: `- ` note lines not yet tasks — one tap promotes. */}
+      {checklistItems.length > 0 && (
+        <div className="mt-4">
+          <h2 className="text-xs uppercase tracking-wide text-coolslate">From notes</h2>
+          <div className="mt-2 space-y-2">
+            {checklistItems.map((item) => {
+              const promoted = existingTitles.has(item);
+              return promoted ? null : (
+                <div
+                  key={item}
+                  className="flex items-center gap-3 rounded-2xl bg-cloud px-4 py-3"
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-ice text-xs text-coolslate" />
+                  <span className="flex-1 text-sm text-ink">{item}</span>
+                  <button
+                    type="button"
+                    onClick={() => onPromoteNote(item)}
+                    className="rounded-xl bg-teal px-3 py-1.5 text-xs font-medium text-cloud"
+                  >
+                    Make task
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="mt-4 space-y-2">
         {groupTasks.length === 0 && (
           <p className="text-sm text-coolslate">No tasks in this project yet.</p>

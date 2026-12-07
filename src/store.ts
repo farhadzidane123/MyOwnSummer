@@ -19,6 +19,7 @@ import {
   putActiveSession,
   putSession,
   setMeta,
+  updateProjectNotes,
   updateTaskStatus,
 } from './db/schema';
 import type { AnchorDB, ActiveSessionRow, ProjectRow, SessionRow, TaskRow } from './db/schema';
@@ -157,6 +158,16 @@ export function useAnchorStore() {
     [db, refresh],
   );
 
+  /** Persist freeform notes on a project (v5). */
+  const updateNotes = useCallback(
+    async (projectId: number, notes: string): Promise<void> => {
+      if (!db) return;
+      await updateProjectNotes(db, projectId, notes);
+      await refresh(db);
+    },
+    [db, refresh],
+  );
+
   /** Persist the in-flight timer state (called when a step starts or is
    *  held). Wall-clock endTimestamp makes the record resume-accurate. */
   const saveActiveSession = useCallback(
@@ -206,6 +217,7 @@ export function useAnchorStore() {
     createProject,
     createTask,
     setTaskDone,
+    updateNotes,
     saveActiveSession,
     setSessionHeld,
     clearSession,
