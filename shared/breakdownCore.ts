@@ -26,7 +26,6 @@ const MAX_TASK_TEXT_LENGTH = 500;
 
 interface BreakdownRequest {
   taskText?: string;
-  energyLevel?: string;
   profile?: {
     timeEstimationMultiplier?: number;
     stallThreshold?: number;
@@ -129,21 +128,12 @@ export async function handleBreakdownPost(request: Request, env: ProxyEnv): Prom
 }
 
 /**
- * Server-side prompt construction. The client sends only task text, energy
- * level, and the four behavioral metrics — never the instruction text.
- * All client-supplied numbers are clamped before use.
+ * Server-side prompt construction. The client sends only task text and the
+ * four behavioral metrics — never the instruction text. The energy
+ * check-in is retired; the profile's own low-energy-blocker line carries
+ * the adaptation signal. All client-supplied numbers are clamped.
  */
 function buildSystemPrompt(body: BreakdownRequest): string {
-  const energy =
-    body.energyLevel === 'low' || body.energyLevel === 'medium' || body.energyLevel === 'high'
-      ? body.energyLevel
-      : 'medium';
-  const energyGuidance: Record<string, string> = {
-    low: 'The user is LOW on energy right now. The first step must be trivially small (2 minutes or less) and require no decisions.',
-    medium: 'The user has MEDIUM energy. Keep steps small and concrete.',
-    high: 'The user has HIGH energy. Steps can be slightly larger but still concrete.',
-  };
-
   const clamp = (v: unknown, min: number, max: number): number | null => {
     if (typeof v !== 'number' || !Number.isFinite(v)) return null;
     return Math.min(Math.max(v, min), max);
@@ -196,7 +186,7 @@ function buildSystemPrompt(body: BreakdownRequest): string {
     // Reconciled with the stall-threshold profile line below: one cap, no
     // contradiction between "3-6" and "at most N".
     `- At most ${maxSteps} steps, 2-6 total. Short sentences.`,
-    `- ${energyGuidance[energy]}`,
+    '- Keep steps small and concrete.',
     ...(profileLines.length > 0
       ? ["Behavioral profile (learned from this user's own sessions):", ...profileLines]
       : []),

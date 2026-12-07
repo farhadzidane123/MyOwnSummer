@@ -31,36 +31,35 @@ function formatMinutes(mins: number): string {
 }
 
 export function CheckinScreen({
-  onPick,
   onStartTask,
   onOpenProject,
   onPickDay,
+  onSend,
   rows,
   projects,
   tasks,
   demoState,
 }: {
-  onPick: (e: EnergyLevel) => void;
   /** Tap an open project task -> jump straight into the step flow. */
   onStartTask: (title: string) => void;
   /** Tap a project card header -> open the project's task list. */
   onOpenProject: (projectId: number) => void;
   /** Tap a day in the week strip -> open the read-only day view. */
   onPickDay: (dayStart: number) => void;
+  /** Chat-style submit: the message becomes the task text and the flow
+   *  starts immediately (replaces the old energy check-in tap). */
+  onSend: (taskText: string) => void;
   rows: SessionRow[];
   projects: ProjectRow[];
   tasks: TaskRow[];
   demoState: DemoState;
 }): JSX.Element {
-  const options: Array<{ value: EnergyLevel; label: string; hint: string }> = [
-    { value: 'low', label: 'Low', hint: 'running on fumes' },
-    { value: 'medium', label: 'Medium', hint: 'okay, could focus' },
-    { value: 'high', label: 'High', hint: 'ready to go' },
-  ];
+  const [draft, setDraft] = useState('');
   // ALL tasks (open + done) feed the aggregate; only open ones are tappable.
   const projectsWithTasks = projects
     .map((p) => ({ project: p, tasks: tasks.filter((t) => t.projectsId === p.id) }))
     .filter((g) => g.tasks.length > 0);
+  const canSend = draft.trim().length > 0;
   return (
     <div className="px-4 py-6">
       {/* Wireframe-inspired greeting header: friendly, no login needed. */}
@@ -134,28 +133,55 @@ export function CheckinScreen({
           </div>
         </>
       )}
-      <h2 className="mt-8 text-lg font-semibold">How's your energy right now?</h2>
-      <p className="mt-1 text-sm text-coolslate">One tap. That's the whole check-in.</p>
-      <div className="mt-4 space-y-3">
-        {options.map((o) => (
+      {/* Chat-style entry: the message IS the task. Send goes straight
+          into the breakdown flow — the energy check-in is retired (energy
+          stays 'medium' in rows; a felt tag on the outcome carries the
+          low-energy signal for the profile). */}
+      <form
+        className="mt-8"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canSend) {
+            onSend(draft.trim());
+            setDraft('');
+          }
+        }}
+      >
+        <div className="flex items-end gap-2 rounded-2xl bg-cloud p-2">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter sends (Shift+Enter = newline) — chat convention.
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (canSend) {
+                  onSend(draft.trim());
+                  setDraft('');
+                }
+              }
+            }}
+            rows={2}
+            placeholder="What needs doing?"
+            aria-label="New task message"
+            className="max-h-32 flex-1 resize-none bg-transparent px-2 py-2 text-base text-ink outline-none placeholder:text-coolslate"
+          />
           <button
-            key={o.value}
-            type="button"
-            onClick={() => onPick(o.value)}
-            className="w-full rounded-2xl bg-cloud px-5 py-4 text-left active:bg-ice"
+            type="submit"
+            disabled={!canSend}
+            aria-label="Send"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal text-lg text-cloud disabled:opacity-30"
           >
-            <div className="text-lg font-medium">{o.label}</div>
-            <div className="text-sm text-coolslate">{o.hint}</div>
+            ↑
           </button>
-        ))}
-      </div>
+        </div>
+      </form>
       <TodayStats rows={rows} />
     </div>
   );
 }
 
 export function TaskScreen({
-  energy,
   onSubmit,
   streaming,
   draft,
@@ -165,7 +191,6 @@ export function TaskScreen({
   selectedProjectId,
   onSelectProject,
 }: {
-  energy: EnergyLevel;
   onSubmit: (taskText: string) => void;
   streaming: boolean;
   draft: string;
@@ -193,7 +218,7 @@ export function TaskScreen({
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">What's the one task?</h1>
       <p className="mt-1 text-sm text-coolslate">
-        Just one. We'll break it into steps sized for {energy} energy.
+        Just one. We'll break it into steps.
       </p>
       <form
         className="mt-6"
@@ -516,7 +541,7 @@ export function OutcomeScreen({
   onLog,
 }: {
   screen: Extract<Screen, { name: 'outcome' }>;
-  onLog: (outcome: Outcome, obstacle?: Obstacle) => void;
+  onLog: (outcome: Outcome, obstacle?: Obstacle, felt?: EnergyLevel) => void;
 }): JSX.Element {
   // 1.7: the obstacle is chosen AFTER the outcome, in a single fill-in-the-
   // blank sentence ("I got ___") — one decision, not a 6-way grid.
@@ -591,6 +616,21 @@ export function OutcomeScreen({
               {OBSTACLE_WORDS[ob]}
             </button>
           ))}
+      </div>
+      {/* Optional low-friction felt tag — replaces the retired energy
+          check-in so the low-energy blocker stat keeps its signal. */}
+      <p className="mt-6 text-xs uppercase tracking-wide text-coolslate">How did that feel?</p>
+      <div className="mt-2 flex gap-2">
+        {(['low', 'medium', 'high'] as EnergyLevel[]).map((f) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => onLog(outcome, obstacle ?? undefined, f)}
+            className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm text-coolslate active:bg-ice"
+          >
+            {f === 'low' ? 'Draining' : f === 'medium' ? 'Okay' : 'Energizing'}
+          </button>
+        ))}
       </div>
       {doneFlow && (
         <button
@@ -1101,7 +1141,10 @@ export function useAnchorFlow(
   },
 ) {
   const [screen, setScreen] = useState<Screen>({ name: 'checkin' });
-  const [energy, setEnergy] = useState<EnergyLevel>('medium');
+  /** Retired check-in: energy is always 'medium' in rows (kept for the
+   *  schema and the low-energy blocker stat, which the outcome-screen
+   *  felt tag now feeds). */
+  const [energy] = useState<EnergyLevel>('medium');
   const [streaming, setStreaming] = useState(false);
   const [rescueUsed, setRescueUsed] = useState(false);
   /** Draft of the task the user is typing (lifted so the inspector can show it). */
@@ -1131,9 +1174,10 @@ export function useAnchorFlow(
    *  inside an updater — they schedule from here (once per tap). */
   const pendingStallRowRef = useRef<SessionRow | null>(null);
 
-  const pickEnergy = useCallback((e: EnergyLevel) => {
-    setEnergy(e);
-    setScreen({ name: 'task' });
+  const pickEnergy = useCallback((_e: EnergyLevel) => {
+    // Retired: the home chat input replaced the check-in. Kept as a no-op
+    // so goBack from the task screen still lands on home.
+    setScreen({ name: 'checkin' });
   }, []);
 
   const submitTask = useCallback(
@@ -1144,7 +1188,6 @@ export function useAnchorFlow(
       let sawAnyStep = false;
       const result = await streamBreakdown({
         taskText,
-        energy,
         profile,
         onStep: (step) => {
           sawAnyStep = true;
@@ -1163,7 +1206,7 @@ export function useAnchorFlow(
         });
       }
     },
-    [energy, profile],
+    [profile],
   );
 
   /** Home card tap: jump straight into the step flow with a project task.
@@ -1306,7 +1349,7 @@ export function useAnchorFlow(
   );
 
   const logOutcome = useCallback(
-    async (outcome: Outcome, obstacle?: Obstacle) => {
+    async (outcome: Outcome, obstacle?: Obstacle, felt?: EnergyLevel) => {
       // 1A: logOutcome runs from BOTH the outcome screen (full reflection)
       // and the timer screen (plain "done" tap — no reflection in between).
       if (screen.name !== 'outcome' && screen.name !== 'timer') return;
@@ -1320,7 +1363,9 @@ export function useAnchorFlow(
           id: stalledRowRef.current?.id, // 1.6c: update the stalled row in place
           startedAt: screen.startedAt,
           hourOfDay: new Date(screen.startedAt).getHours(),
-          energy,
+          // Retired check-in: energy defaults to 'medium'; the outcome
+          // screen's felt tag overrides it when provided.
+          energy: felt ?? energy,
           taskText: screen.taskText,
           stepIndex: screen.stepIndex,
           stepText: screen.steps[screen.stepIndex]?.text ?? '',

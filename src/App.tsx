@@ -148,7 +148,6 @@ export default function App(): JSX.Element {
     setInspecting(
       inspectPayload({
         taskText,
-        energy: flow.energy,
         profile,
       }),
     );
@@ -194,8 +193,8 @@ export default function App(): JSX.Element {
               />
             )}
             <CheckinScreen
-              onPick={flow.pickEnergy}
-              onStartTask={flow.startTaskText}
+                            onStartTask={flow.startTaskText}
+              onSend={(taskText) => flow.startTaskText(taskText)}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
               onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
@@ -214,8 +213,8 @@ export default function App(): JSX.Element {
               onAbandon={abandonFromBanner}
             />
             <CheckinScreen
-              onPick={flow.pickEnergy}
-              onStartTask={flow.startTaskText}
+                            onStartTask={flow.startTaskText}
+              onSend={(taskText) => flow.startTaskText(taskText)}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
               onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
               rows={rows}
@@ -226,8 +225,8 @@ export default function App(): JSX.Element {
           </>
         ) : flow.screen.name === 'checkin' ? (
           <CheckinScreen
-            onPick={flow.pickEnergy}
-            onStartTask={flow.startTaskText}
+                        onStartTask={flow.startTaskText}
+              onSend={(taskText) => flow.startTaskText(taskText)}
             onOpenProject={(projectId) => flow.setScreenProject(projectId)}
             onPickDay={(dayStart) => flow.setScreenDay(dayStart)}
             rows={rows}
@@ -238,7 +237,6 @@ export default function App(): JSX.Element {
         ) : null}
         {flow.screen.name === 'task' && (
           <TaskScreen
-            energy={flow.energy}
             onSubmit={submitWithProject}
             streaming={flow.streaming}
             draft={flow.taskDraft}
@@ -335,5 +333,7 @@ export default function App(): JSX.Element {
     </div>
   );
 }
+
+
 
 

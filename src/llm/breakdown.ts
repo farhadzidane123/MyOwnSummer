@@ -129,7 +129,6 @@ function parseSteps(json: string): GeneratedStep[] {
  */
 export async function streamBreakdown(input: {
   taskText: string;
-  energy: EnergyLevel;
   profile: BehavioralProfile;
   onStep?: (step: GeneratedStep, index: number) => void;
   signal?: AbortSignal;
@@ -138,9 +137,11 @@ export async function streamBreakdown(input: {
 
   // Privacy rule: the exact outbound payload is built once, sent as-is, and
   // reused by the inspector — one code path, no drift.
+  // Energy check-in retired: the payload carries the neutral 'medium' (the
+  // server ignores it now; it stays in the inspector for transparency).
   const payload = buildOutboundPayload({
     taskText: input.taskText,
-    energyLevel: input.energy,
+    energyLevel: 'medium',
     profile: {
       timeEstimationMultiplier: input.profile.timeEstimationMultiplier,
       stallThreshold: input.profile.stallThreshold,
@@ -264,15 +265,15 @@ function restoreStep(step: GeneratedStep, entries: ReturnType<typeof maskText>['
   return { ...step, text: restoreMasked(step.text, entries) };
 }
 
-/** Exported for the Privacy Inspector UI: the exact payload for a given task. */
+/** Exported for the Privacy Inspector UI: the exact payload for a given task.
+ *  Energy is retired — the payload always carries the neutral 'medium'. */
 export function inspectPayload(input: {
   taskText: string;
-  energy: EnergyLevel;
   profile: BehavioralProfile;
 }): OutboundPayload {
   return buildOutboundPayload({
     taskText: input.taskText,
-    energyLevel: input.energy,
+    energyLevel: 'medium',
     profile: {
       timeEstimationMultiplier: input.profile.timeEstimationMultiplier,
       stallThreshold: input.profile.stallThreshold,
