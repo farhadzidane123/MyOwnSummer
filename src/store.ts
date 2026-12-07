@@ -92,7 +92,12 @@ export function useAnchorStore() {
   const addRow = useCallback(
     async (row: SessionRow): Promise<SessionRow> => {
       if (!db) return row;
-      const saved = await addSession(db, row);
+      // Rows carrying an id (stall-rescue updates) must go through put();
+      // add() with a taken id throws ConstraintError.
+      const saved =
+        row.id === undefined
+          ? await addSession(db, row)
+          : { ...row, id: await putSession(db, row) };
       await refresh(db);
       return saved;
     },

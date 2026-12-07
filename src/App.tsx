@@ -99,7 +99,9 @@ export default function App(): JSX.Element {
         )}
       </main>
       <footer className="pb-4">
-        <ProfileMetrics profile={profile} />
+        {/* 2.2 win 1: no numbers during a focus session — metrics are a
+            distraction mid-timer; they show on check-in/task/steps/outcome. */}
+        {flow.screen.name !== 'timer' && <ProfileMetrics profile={profile} />}
       </footer>
       <PrivacyInspectorModal payload={inspecting} onClose={() => setInspecting(null)} />
     </div>

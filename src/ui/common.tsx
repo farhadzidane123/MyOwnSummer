@@ -68,20 +68,32 @@ export function AdaptedPill({ profile }: { profile: BehavioralProfile }): JSX.El
 }
 
 export function ProfileMetrics({ profile }: { profile: BehavioralProfile }): JSX.Element {
-  const fmt = (v: number | null) => (v === null ? '—' : String(v));
+  // Plain language, not debug output (2.2 win 2): "Time multiplier 1.5x"
+  // reads like telemetry; "You take ~1.5x your estimates" says what it means
+  // for the user. Null metrics render nothing rather than a fake "—".
+  const lines: string[] = [];
+  const m = profile.timeEstimationMultiplier;
+  if (m > 1) lines.push(`You take ~${m}x as long as you estimate`);
+  else if (m < 1) lines.push(`You finish ~${(1 / m).toFixed(1)}x faster than you estimate`);
+  lines.push(`You keep momentum for about ${profile.stallThreshold} steps`);
+  if (profile.topLowEnergyBlocker) {
+    lines.push(
+      `On low-energy days: ${BLOCKER_COPY[profile.topLowEnergyBlocker as keyof typeof BLOCKER_COPY] ?? profile.topLowEnergyBlocker}`,
+    );
+  }
+  if (profile.bestTimeOfDay !== null) {
+    lines.push(`Best around ${formatHour(profile.bestTimeOfDay)}`);
+  }
   return (
-    <div className="mx-4 mt-4 grid grid-cols-2 gap-2 text-center">
-      <Metric label="Time multiplier" value={`${profile.timeEstimationMultiplier}x`} />
-      <Metric label="Stall threshold" value={fmt(profile.stallThreshold)} />
-      <Metric
-        label="Low-energy blocker"
-        value={profile.topLowEnergyBlocker ?? '—'}
-      />
-      <Metric
-        label="Best time"
-        value={profile.bestTimeOfDay === null ? '—' : `${profile.bestTimeOfDay}:00`}
-      />
-      <div className="col-span-2 text-center text-xs text-stone-500">
+    <div className="mx-4 mt-4 rounded-xl bg-stone-800/40 px-4 py-3">
+      <ul className="space-y-1">
+        {lines.map((l) => (
+          <li key={l} className="text-sm leading-snug text-stone-300">
+            {l}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 text-xs text-stone-500">
         {profile.sessionCount} session{profile.sessionCount === 1 ? '' : 's'} · computed live on
         this device
       </div>
@@ -89,13 +101,19 @@ export function ProfileMetrics({ profile }: { profile: BehavioralProfile }): JSX
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }): JSX.Element {
-  return (
-    <div className="rounded-xl bg-stone-800/60 px-3 py-2">
-      <div className="text-xs text-stone-400">{label}</div>
-      <div className="text-lg font-semibold tabular-nums text-stone-100">{value}</div>
-    </div>
-  );
+const BLOCKER_COPY: Record<string, string> = {
+  too_big: 'steps feel too big',
+  distracted: 'distraction wins',
+  unclear: 'the next action is unclear',
+  tired: 'running on empty',
+  interrupted: 'interruptions break the run',
+  no_time: 'time runs out',
+};
+
+function formatHour(hour: number): string {
+  const h = ((hour % 12) + 12) % 12 || 12;
+  const ampm = hour < 12 ? 'am' : 'pm';
+  return `${h}${ampm}`;
 }
 
 export function PrivacyInspectorModal({

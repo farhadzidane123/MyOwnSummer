@@ -100,20 +100,28 @@ function txAll<T>(
 // ---------------------------------------------------------------------------
 
 export function putSession(db: AnchorDB, row: SessionRow): Promise<number> {
+  // Strip a present-but-undefined id: put() with an invalid keyPath value
+  // would throw DataError instead of assigning a new key.
+  const write: SessionRow = { ...row };
+  if (write.id === undefined) delete write.id;
   return tx<number>(
     db,
     STORE_SESSIONS,
     'readwrite',
-    (s) => s.put(row) as unknown as IDBRequest<number>,
+    (s) => s.put(write) as unknown as IDBRequest<number>,
   );
 }
 
 export async function addSession(db: AnchorDB, row: SessionRow): Promise<SessionRow> {
+  // Strip a present-but-undefined id: IndexedDB add() treats it as an
+  // invalid key (DataError) instead of generating one via autoIncrement.
+  const insert: SessionRow = { ...row };
+  if (insert.id === undefined) delete insert.id;
   const id = await tx<number>(
     db,
     STORE_SESSIONS,
     'readwrite',
-    (s) => s.add(row) as unknown as IDBRequest<number>,
+    (s) => s.add(insert) as unknown as IDBRequest<number>,
   );
   return { ...row, id };
 }
