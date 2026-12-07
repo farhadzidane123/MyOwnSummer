@@ -517,7 +517,9 @@ export function CheckinScreen({
           />
           {/* Project picker: optional override for the classifier's
               project suggestion. A picked project files the confirmed
-              task into it; "Auto" leaves detection to the message. */}
+              task into it; "Auto" leaves detection to the message.
+              The pill caps at ~14 chars ("mobile develop…") so the
+              chat textarea keeps its width on narrow screens. */}
           <div ref={projectMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -525,7 +527,7 @@ export function CheckinScreen({
               aria-label="Choose a project for this task"
               aria-expanded={projectMenuOpen}
               aria-haspopup="menu"
-              className={`flex h-10 max-w-40 items-center gap-1 rounded-xl px-3 text-sm ${
+              className={`flex h-10 max-w-24 items-center gap-1 rounded-xl px-3 text-sm ${
                 pickedProjectId !== null
                   ? 'bg-teal/10 text-teal'
                   : 'text-coolslate hover:text-ink'
