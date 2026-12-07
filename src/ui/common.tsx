@@ -2,6 +2,64 @@ import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { DemoState } from '../store';
 import type { OutboundPayload } from '../privacy/masking';
+import type { SessionRow } from '../db/schema';
+
+/** Wireframe-inspired helpers shared across screens. */
+
+function isSameDay(a: number, b: number): boolean {
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
+
+export function greetingFor(hour: number): string {
+  if (hour < 5) return 'Still up?';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/** Week strip: M–S with dates, today circled, a dot under days with
+ *  finished sessions. Quiet progress, no streak shame. */
+export function WeekStrip({ rows }: { rows: SessionRow[] }): JSX.Element {
+  const now = new Date();
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // 0 = Monday
+  const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const activeDays = new Set(
+    rows
+      .filter((r) => r.outcome !== undefined)
+      .map((r) => new Date(r.startedAt).toDateString()),
+  );
+  const todayStr = now.toDateString();
+  return (
+    <div className="mt-6 flex justify-between">
+      {labels.map((label, i) => {
+        const d = new Date(monday);
+        d.setDate(monday.getDate() + i);
+        const isToday = d.toDateString() === todayStr;
+        const active = activeDays.has(d.toDateString());
+        return (
+          <div key={`${label}-${i}`} className="flex flex-col items-center gap-1">
+            <div className="text-xs text-stone-500">{label}</div>
+            <div
+              className={`flex h-8 w-8 items-center justify-center rounded-full text-sm tabular-nums ${
+                isToday ? 'bg-emerald-600 font-semibold text-stone-50' : 'text-stone-300'
+              }`}
+            >
+              {d.getDate()}
+            </div>
+            <div className={`h-1 w-1 rounded-full ${active ? 'bg-emerald-500' : 'bg-transparent'}`} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function Header({
   demoState,
@@ -63,6 +121,67 @@ export function AdaptedPill({ profile }: { profile: BehavioralProfile }): JSX.El
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** Quiet "today" stats: steps finished today + task progress donut.
+ *  Wireframe-inspired, but no XP/levels — streak pressure is a known
+ *  reason ADHD users quit apps. */
+export function TodayStats({ rows }: { rows: SessionRow[] }): JSX.Element {
+  const today = rows.filter((r) => isSameDay(r.startedAt, Date.now()));
+  const doneToday = today.filter((r) => r.outcome === 'done').length;
+  const startedToday = today.filter((r) => r.outcome !== undefined).length;
+  // Task-level completion: fraction of sessions that ended done.
+  const tasks = new Map<string, { done: number; total: number }>();
+  for (const r of today) {
+    if (r.outcome === undefined) continue;
+    const t = tasks.get(r.taskText) ?? { done: 0, total: 0 };
+    t.total += 1;
+    if (r.outcome === 'done') t.done += 1;
+    tasks.set(r.taskText, t);
+  }
+  let finished = 0;
+  let total = 0;
+  for (const t of tasks.values()) {
+    if (t.done > 0) finished += 1;
+    total += 1;
+  }
+  const pct = total === 0 ? 0 : Math.round((finished / total) * 100);
+  const C = 2 * Math.PI * 34;
+  return (
+    <div className="mt-6 grid grid-cols-2 gap-2">
+      <div className="rounded-xl bg-stone-800/60 px-3 py-3">
+        <div className="text-2xl font-semibold tabular-nums text-stone-100">{doneToday}</div>
+        <div className="text-xs text-stone-400">
+          step{doneToday === 1 ? '' : 's'} finished today
+        </div>
+        {startedToday > doneToday && (
+          <div className="mt-1 text-xs text-stone-500">{startedToday - doneToday} in progress</div>
+        )}
+      </div>
+      <div className="flex items-center gap-3 rounded-xl bg-stone-800/60 px-3 py-3">
+        <svg viewBox="0 0 80 80" className="h-16 w-16 -rotate-90 shrink-0">
+          <circle cx="40" cy="40" r="34" fill="none" stroke="#44403c" strokeWidth="10" />
+          <circle
+            cx="40"
+            cy="40"
+            r="34"
+            fill="none"
+            stroke="#10b981"
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={C}
+            strokeDashoffset={C * (1 - pct / 100)}
+          />
+        </svg>
+        <div>
+          <div className="text-2xl font-semibold tabular-nums text-stone-100">{pct}%</div>
+          <div className="text-xs text-stone-400">
+            {total === 0 ? 'no tasks yet' : `${finished} of ${total} tasks today`}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

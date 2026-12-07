@@ -19,7 +19,7 @@ import { inspectPayload } from './llm/breakdown';
 import type { OutboundPayload } from './privacy/masking';
 
 export default function App(): JSX.Element {
-  const { profile, demoState, demoBusy, storageError, setDemo, addRow, updateRow } = useAnchorStore();
+  const { profile, rows, demoState, demoBusy, storageError, setDemo, addRow, updateRow } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
   const flow = useAnchorFlow(profile, addRow, updateRow);
 
@@ -69,7 +69,9 @@ export default function App(): JSX.Element {
         </div>
       )}
       <main className="flex-1">
-        {flow.screen.name === 'checkin' && <CheckinScreen onPick={flow.pickEnergy} />}
+        {flow.screen.name === 'checkin' && (
+          <CheckinScreen onPick={flow.pickEnergy} rows={rows} demoState={demoState} />
+        )}
         {flow.screen.name === 'task' && (
           <TaskScreen
             energy={flow.energy}

@@ -4,27 +4,60 @@ import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { EnergyLevel, Obstacle, Outcome, SessionRow, StallReason } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
+import { TodayStats, WeekStrip, greetingFor } from './common';
+import type { DemoState } from '../store';
 
 export type Screen =
   | { name: 'checkin' }
   | { name: 'task' }
-  | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback' }
+  | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback'; nextStepIndex: number }
   | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] };
 
 const RESCUE_SECONDS = 120; // the 2-minute micro-action
 
-export function CheckinScreen({ onPick }: { onPick: (e: EnergyLevel) => void }): JSX.Element {
+/** 1C: honest minute display — minutes and seconds when there's a
+ *  meaningful remainder ("1m 24s"), so the preview matches the ring. */
+function formatMinutes(mins: number): string {
+  const totalSeconds = Math.round(mins * 60);
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  if (s === 0) return `${m} min`;
+  return `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
+export function CheckinScreen({
+  onPick,
+  rows,
+  demoState,
+}: {
+  onPick: (e: EnergyLevel) => void;
+  rows: SessionRow[];
+  demoState: DemoState;
+}): JSX.Element {
   const options: Array<{ value: EnergyLevel; label: string; hint: string }> = [
     { value: 'low', label: 'Low', hint: 'running on fumes' },
     { value: 'medium', label: 'Medium', hint: 'okay, could focus' },
     { value: 'high', label: 'High', hint: 'ready to go' },
   ];
   return (
-    <div className="px-4 py-10">
-      <h1 className="text-xl font-semibold">How's your energy right now?</h1>
+    <div className="px-4 py-6">
+      {/* Wireframe-inspired greeting header: friendly, no login needed. */}
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-stone-800 text-lg">
+          ⚓
+        </div>
+        <div>
+          <div className="text-xl font-semibold">{greetingFor(new Date().getHours())}</div>
+          <div className="text-xs text-stone-500">
+            {demoState === 'day14' ? 'simulating a 14-day history' : 'one thing at a time'}
+          </div>
+        </div>
+      </div>
+      <WeekStrip rows={rows} />
+      <h2 className="mt-8 text-lg font-semibold">How's your energy right now?</h2>
       <p className="mt-1 text-sm text-stone-400">One tap. That's the whole check-in.</p>
-      <div className="mt-6 space-y-3">
+      <div className="mt-4 space-y-3">
         {options.map((o) => (
           <button
             key={o.value}
@@ -37,6 +70,7 @@ export function CheckinScreen({ onPick }: { onPick: (e: EnergyLevel) => void }):
           </button>
         ))}
       </div>
+      <TodayStats rows={rows} />
     </div>
   );
 }
@@ -98,10 +132,15 @@ export function StepsScreen({
   onStart: (stepIndex: number) => void;
 }): JSX.Element {
   const first = screen.steps[0];
-  // 1.10: enforce the learned stall threshold — never show more steps at
-  // once than the user historically survives before stalling.
-  const visibleSteps = screen.steps.slice(0, Math.max(1, Math.min(profile.stallThreshold, 6)));
-  const rawMinutes = first?.estimatedMinutes;
+  const next = screen.steps[screen.nextStepIndex] ?? screen.steps[0];
+  // 1.10: enforce the learned stall threshold — show the finished prefix
+  // (for the rail) plus at most N upcoming steps.
+  const upcomingCount = Math.max(1, Math.min(profile.stallThreshold, 6));
+  const visibleSteps = screen.steps.slice(
+    0,
+    Math.min(screen.steps.length, screen.nextStepIndex + upcomingCount),
+  );
+  const rawMinutes = next?.estimatedMinutes;
   // 2.2: show the adapted estimate, e.g. "5 min -> 7 min, 1.45x".
   const paddedMinutes =
     rawMinutes !== undefined
@@ -109,11 +148,13 @@ export function StepsScreen({
       : undefined;
   return (
     <div className="px-4 py-10">
-      <h1 className="text-xl font-semibold">Here's your first step</h1>
+      <h1 className="text-xl font-semibold">
+        {screen.nextStepIndex === 0 ? "Here's your first step" : 'Keep going'}
+      </h1>
       <p className="mt-1 text-sm text-stone-400">
-        {first
+        {next
           ? rawMinutes !== undefined && Math.round(paddedMinutes!) !== rawMinutes
-            ? `${rawMinutes} min → ${Math.round(paddedMinutes!)} min · ${profile.timeEstimationMultiplier}x from your history`
+            ? `${formatMinutes(rawMinutes)} → ${formatMinutes(paddedMinutes!)} · ${profile.timeEstimationMultiplier}x from your history`
             : `${rawMinutes} min · one thing at a time`
           : '…'}
       </p>
@@ -123,23 +164,56 @@ export function StepsScreen({
       {visibleSteps.length === 0 && (
         <p className="mt-6 animate-pulse text-stone-400">Streaming your steps…</p>
       )}
-      {visibleSteps.map((step, i) => (
-        <button
-          key={`${i}-${step.text}`}
-          type="button"
-          onClick={() => onStart(i)}
-          className={`mt-4 w-full rounded-2xl px-5 py-5 text-left text-lg font-semibold ${
-            i === 0
-              ? 'bg-stone-100 text-stone-900'
-              : 'bg-stone-800 text-stone-100 font-medium opacity-80'
-          }`}
-        >
-          {step.text}
-          <div className="text-sm font-normal text-stone-500">
-            {i === 0 ? 'Tap to start the timer' : `Step ${i + 1} · ${step.estimatedMinutes} min`}
+      {/* Wireframe-inspired checklist rail: steps connected by a vertical
+          line; completed steps get a checkmark, the next step is the
+          highlighted card. Glanceable "where am I" for ADHD working memory. */}
+      {visibleSteps.map((step, i) => {
+        const done = i < screen.nextStepIndex;
+        const isNext = i === screen.nextStepIndex;
+        return (
+          <div key={`${i}-${step.text}`} className="relative mt-4 pl-11">
+            {/* rail segment above each item */}
+            <div
+              className={`absolute left-[14px] top-[-16px] w-0.5 rounded ${
+                i === 0 ? 'bg-transparent' : done ? 'bg-emerald-600' : 'bg-stone-700'
+              } h-4`}
+            />
+            {/* check circle */}
+            <div
+              className={`absolute left-0 top-0 flex h-7 w-7 items-center justify-center rounded-full border-2 text-sm ${
+                done
+                  ? 'border-emerald-600 bg-emerald-600 text-stone-50'
+                  : isNext
+                    ? 'border-emerald-500 text-emerald-400'
+                    : 'border-stone-600 text-stone-500'
+              }`}
+            >
+              {done ? '✓' : i + 1}
+            </div>
+            <button
+              type="button"
+              onClick={() => !done && onStart(i)}
+              disabled={done}
+              className={`w-full rounded-2xl px-5 py-4 text-left ${
+                isNext
+                  ? 'bg-stone-100 text-stone-900'
+                  : 'bg-stone-800 text-stone-100 font-medium opacity-80'
+              } disabled:opacity-50`}
+            >
+              <span className={`text-lg ${isNext ? 'font-semibold' : 'font-medium'}`}>
+                {step.text}
+              </span>
+              <div className="text-sm font-normal text-stone-500">
+                {isNext
+                  ? 'Tap to start the timer'
+                  : done
+                    ? 'Finished'
+                    : `Step ${i + 1} · ${step.estimatedMinutes} min`}
+              </div>
+            </button>
           </div>
-        </button>
-      ))}
+        );
+      })}
       {visibleSteps.length > 0 && screen.steps.length > visibleSteps.length && (
         <p className="mt-3 text-xs text-stone-500">
           +{screen.steps.length - visibleSteps.length} more steps after these — shown one at a time.
@@ -390,7 +464,7 @@ export function useAnchorFlow(
     async (taskText: string) => {
       setStreaming(true);
       // 1.4: enter the steps screen immediately; steps stream in one by one.
-      setScreen({ name: 'steps', taskText, steps: [], source: 'llm' });
+      setScreen({ name: 'steps', taskText, steps: [], source: 'llm', nextStepIndex: 0 });
       let sawAnyStep = false;
       const result = await streamBreakdown({
         taskText,
@@ -601,6 +675,7 @@ export function useAnchorFlow(
             taskText: screen.taskText,
             steps: screen.steps,
             source: screen.source,
+            nextStepIndex: nextIndex,
           });
           return;
         }
