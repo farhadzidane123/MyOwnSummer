@@ -1,42 +1,30 @@
+import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { DemoState } from '../store';
 import type { OutboundPayload } from '../privacy/masking';
 import type { SessionRow } from '../db/schema';
 
-/** Wireframe-inspired helpers shared across screens. */
-
-function isSameDay(a: number, b: number): boolean {
-  const da = new Date(a);
-  const db = new Date(b);
-  return (
-    da.getFullYear() === db.getFullYear() &&
-    da.getMonth() === db.getMonth() &&
-    da.getDate() === db.getDate()
-  );
-}
-
 export function greetingFor(hour: number): string {
-  if (hour < 5) return 'Still up?';
   if (hour < 12) return 'Good morning';
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
 }
 
-/** Week strip: M–S with dates, today circled, a dot under days with
- *  finished sessions. Quiet progress, no streak shame. Each day is
- *  tappable and opens the read-only day view. */
+/** Quiet week strip: M–S with dates, today circled, a dot under days with
+ *  finished sessions. Quiet progress, no streak shame. */
 export function WeekStrip({
   rows,
   onPickDay,
+  selectedDayStart,
 }: {
   rows: SessionRow[];
-  /** (dayStartTimestamp) — midnight of the tapped day. */
   onPickDay: (dayStart: number) => void;
+  selectedDayStart?: number;
 }): JSX.Element {
   const now = new Date();
   const monday = new Date(now);
-  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // 0 = Monday
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
   const labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   const activeDays = new Set(
     rows
@@ -44,14 +32,16 @@ export function WeekStrip({
       .map((r) => new Date(r.startedAt).toDateString()),
   );
   const todayStr = now.toDateString();
+
   return (
-    <div className="mt-6 flex justify-between">
+    <div className="flex justify-between">
       {labels.map((label, i) => {
         const d = new Date(monday);
         d.setDate(monday.getDate() + i);
         const isToday = d.toDateString() === todayStr;
         const active = activeDays.has(d.toDateString());
         const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const isSelected = selectedDayStart === dayStart;
         const future = dayStart > now.getTime();
         return (
           <div key={`${label}-${i}`} className="flex flex-col items-center gap-1">
@@ -61,17 +51,20 @@ export function WeekStrip({
               onClick={() => onPickDay(dayStart)}
               disabled={future}
               aria-label={`View ${d.toDateString()}`}
-              className={`flex h-8 w-8 items-center justify-center rounded-full text-sm tabular-nums active:scale-95 ${
+              aria-current={isToday ? 'date' : undefined}
+              className={`flex h-10 w-10 items-center justify-center rounded-full text-sm tabular-nums active:scale-95 ${
                 isToday
                   ? 'bg-teal font-semibold text-cloud'
-                  : active
-                    ? 'font-medium text-ink hover:bg-ice'
-                    : 'text-coolslate hover:bg-ice'
+                  : isSelected
+                    ? 'bg-teal/15 font-semibold text-teal ring-2 ring-teal'
+                    : active
+                      ? 'font-medium text-ink hover:bg-ice'
+                      : 'text-coolslate hover:bg-ice'
               } ${future ? 'opacity-30' : ''}`}
             >
               {d.getDate()}
             </button>
-            <div className={`h-1 w-1 rounded-full ${active ? 'bg-teal' : 'bg-transparent'}`} />
+            <div className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-teal' : 'bg-transparent'}`} />
           </div>
         );
       })}
@@ -84,6 +77,7 @@ export function Header({
   demoBusy,
   onToggleDemo,
   onInspect,
+  onOpenInsights,
   onBack,
   canGoBack,
   onHome,
@@ -93,22 +87,40 @@ export function Header({
   demoBusy: boolean;
   onToggleDemo: () => void;
   onInspect: () => void;
-  /** Step back one screen in the flow (e.g. wrong energy picked). */
+  onOpenInsights: () => void;
   onBack: () => void;
   canGoBack: boolean;
-  /** Jump to home; an active timer first asks keep-running/hold. */
   onHome: () => void;
   canGoHome: boolean;
 }): JSX.Element {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
   return (
     <header className="flex items-center justify-between gap-2 px-4 pt-4">
-      <div className="flex items-baseline gap-2">
+      <div className="flex items-center gap-2">
         {canGoBack && (
           <button
             type="button"
             onClick={onBack}
             aria-label="Back"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-cloud text-ink"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-cloud text-ink active:bg-ice"
           >
             ←
           </button>
@@ -118,163 +130,228 @@ export function Header({
             type="button"
             onClick={onHome}
             aria-label="Home"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-cloud text-ink"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-cloud text-ink active:bg-ice"
           >
             ⌂
           </button>
         )}
-        <span className="text-lg font-bold tracking-tight">⚓ Anchor</span>
-        {demoState === 'day14' && (
-          <span className="rounded-full bg-amber-soft/15 px-2 py-0.5 text-xs text-amber-soft">
-            Simulated 14-day history
-          </span>
-        )}
+        <span className="flex items-center gap-1.5 text-lg font-bold tracking-tight text-ink">
+          <svg
+            width={18}
+            height={18}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="text-teal"
+            aria-hidden
+          >
+            <circle cx="12" cy="5" r="3" />
+            <line x1="12" x2="12" y1="22" y2="8" />
+            <path d="M5 12H2a10 10 0 0 0 20 0h-3" />
+          </svg>
+          Anchor
+        </span>
       </div>
-      <div className="flex items-center gap-2">
+
+      {/* Dev, demo, and full stats live quietly behind one menu button. */}
+      <div ref={menuRef} className="relative">
         <button
           type="button"
-          onClick={onInspect}
-          className="rounded-lg bg-cloud px-3 py-1.5 text-xs text-coolslate"
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label="More options"
+          aria-expanded={menuOpen}
+          aria-haspopup="menu"
+          className="relative flex h-10 w-10 items-center justify-center rounded-full bg-cloud text-coolslate hover:text-ink"
         >
-          Privacy Inspector
+          <svg
+            width={18}
+            height={18}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+          >
+            <circle cx="12" cy="12" r="1" />
+            <circle cx="19" cy="12" r="1" />
+            <circle cx="5" cy="12" r="1" />
+          </svg>
+          {demoState === 'day14' && (
+            <span
+              aria-hidden
+              className="absolute right-2 top-2 h-2 w-2 rounded-full bg-amber-soft"
+            />
+          )}
         </button>
-        <button
-          type="button"
-          onClick={onToggleDemo}
-          disabled={demoBusy}
-          className="rounded-lg bg-cloud px-3 py-1.5 text-xs font-medium text-ink disabled:opacity-40"
-        >
-          {demoBusy
-            ? 'Switching…'
-            : demoState === 'day14'
-              ? 'Demo Mode: On'
-              : 'Demo Mode: Off'}
-        </button>
+
+        {menuOpen && (
+          <div
+            role="menu"
+            className="absolute right-0 top-12 z-20 w-56 overflow-hidden rounded-2xl border border-mist bg-white shadow-lg"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenInsights();
+              }}
+              className="block w-full px-4 py-3 text-left text-sm text-ink hover:bg-cloud"
+            >
+              What Anchor has noticed
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false);
+                onInspect();
+              }}
+              className="block w-full border-t border-mist px-4 py-3 text-left text-sm text-ink hover:bg-cloud"
+            >
+              Privacy inspector
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={demoBusy}
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleDemo();
+              }}
+              className="flex w-full items-center justify-between border-t border-mist px-4 py-3 text-left text-sm text-ink hover:bg-cloud disabled:opacity-40"
+            >
+              <span>Demo history</span>
+              <span className="text-xs font-medium text-teal">
+                {demoBusy ? '…' : demoState === 'day14' ? 'On' : 'Off'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );
 }
 
-export function AdaptedPill({ profile }: { profile: BehavioralProfile }): JSX.Element | null {
-  if (profile.adaptations.length === 0) return null;
+/** One quiet, contextual line instead of a 4-line telemetry card.
+ *  Appears only when there is something helpful to say right now. */
+export function InsightLine({ profile }: { profile: BehavioralProfile }): JSX.Element | null {
+  if (profile.sessionCount === 0) return null;
+
+  const hour = new Date().getHours();
+  let line: string | null = null;
+
+  if (
+    profile.bestTimeOfDay !== null &&
+    Math.abs(hour - profile.bestTimeOfDay) <= 2
+  ) {
+    line = `${periodLabel(profile.bestTimeOfDay)} tend to go well for you.`;
+  } else if (profile.stallThreshold <= 2) {
+    line = "I'll keep steps extra small today.";
+  } else if (profile.timeEstimationMultiplier > 1.15) {
+    line = "I've padded the timers a bit so there's no rush.";
+  } else if (profile.adaptations[0]) {
+    line = profile.adaptations[0];
+  }
+
+  if (!line) return null;
   return (
-    <div className="mx-4 mt-3 rounded-xl border border-teal/40 bg-teal/10 p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-teal">
-        Adapted for you
-      </div>
-      <ul className="mt-1 space-y-1">
-        {profile.adaptations.map((a) => (
-          <li key={a} className="text-sm leading-snug text-ink">
-            {a}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <p className="px-4 text-center text-xs text-coolslate">{line}</p>
   );
 }
 
-/** Quiet "today" stats: steps finished today + task progress donut.
- *  Wireframe-inspired, but no XP/levels — streak pressure is a known
- *  reason ADHD users quit apps. */
-export function TodayStats({ rows }: { rows: SessionRow[] }): JSX.Element {
-  const today = rows.filter((r) => isSameDay(r.startedAt, Date.now()));
-  const doneToday = today.filter((r) => r.outcome === 'done').length;
-  const startedToday = today.filter((r) => r.outcome !== undefined).length;
-  // Task-level completion: fraction of sessions that ended done.
-  const tasks = new Map<string, { done: number; total: number }>();
-  for (const r of today) {
-    if (r.outcome === undefined) continue;
-    const t = tasks.get(r.taskText) ?? { done: 0, total: 0 };
-    t.total += 1;
-    if (r.outcome === 'done') t.done += 1;
-    tasks.set(r.taskText, t);
-  }
-  let finished = 0;
-  let total = 0;
-  for (const t of tasks.values()) {
-    if (t.done > 0) finished += 1;
-    total += 1;
-  }
-  const pct = total === 0 ? 0 : Math.round((finished / total) * 100);
-  const C = 2 * Math.PI * 34;
-  return (
-    <div className="mt-6 grid grid-cols-2 gap-2">
-      <div className="rounded-xl bg-cloud px-3 py-3">
-        <div className="text-2xl font-semibold tabular-nums text-ink">{doneToday}</div>
-        <div className="text-xs text-coolslate">
-          step{doneToday === 1 ? '' : 's'} finished today
-        </div>
-        {startedToday > doneToday && (
-          <div className="mt-1 text-xs text-coolslate">{startedToday - doneToday} in progress</div>
-        )}
-      </div>
-      <div className="flex items-center gap-3 rounded-xl bg-cloud px-3 py-3">
-        <svg viewBox="0 0 80 80" className="h-16 w-16 -rotate-90 shrink-0">
-          <circle cx="40" cy="40" r="34" fill="none" stroke="#dce3ea" strokeWidth="10" />
-          <circle
-            cx="40"
-            cy="40"
-            r="34"
-            fill="none"
-            stroke="#2b7a9b"
-            strokeWidth="10"
-            strokeLinecap="round"
-            strokeDasharray={C}
-            strokeDashoffset={C * (1 - pct / 100)}
-          />
-        </svg>
-        <div>
-          <div className="text-2xl font-semibold tabular-nums text-ink">{pct}%</div>
-          <div className="text-xs text-coolslate">
-            {total === 0 ? 'no tasks yet' : `${finished} of ${total} tasks today`}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+function periodLabel(hour: number): string {
+  if (hour < 12) return 'Mornings';
+  if (hour < 17) return 'Afternoons';
+  return 'Evenings';
 }
 
-export function ProfileMetrics({ profile }: { profile: BehavioralProfile }): JSX.Element {
-  // Plain language, not debug output (2.2 win 2): "Time multiplier 1.5x"
-  // reads like telemetry; "You take ~1.5x your estimates" says what it means
-  // for the user. Null metrics render nothing rather than a fake "—".
+/** Optional detail sheet for users (or judges) who want to see what
+ *  Anchor has learned locally. */
+export function InsightsModal({
+  open,
+  profile,
+  onClose,
+}: {
+  open: boolean;
+  profile: BehavioralProfile;
+  onClose: () => void;
+}): JSX.Element | null {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
   const lines: string[] = [];
   const m = profile.timeEstimationMultiplier;
-  if (m > 1) lines.push(`You take ~${m}x as long as you estimate`);
-  else if (m < 1) lines.push(`You finish ~${(1 / m).toFixed(1)}x faster than you estimate`);
-  lines.push(`You keep momentum for about ${profile.stallThreshold} steps`);
-  if (profile.topLowEnergyBlocker) {
-    lines.push(
-      `On low-energy days: ${BLOCKER_COPY[profile.topLowEnergyBlocker as keyof typeof BLOCKER_COPY] ?? profile.topLowEnergyBlocker}`,
-    );
+  if (m > 1.05) lines.push(`Tasks usually take about ${m}× your first guess, so timers get extra breathing room.`);
+  else if (m < 0.95) lines.push(`You tend to move faster than your estimates, so timers stay brisk.`);
+  lines.push(`Momentum usually holds best in bursts of about ${profile.stallThreshold} steps.`);
+  if (profile.topLowEnergyBlocker && BLOCKER_COPY[profile.topLowEnergyBlocker]) {
+    lines.push(`When energy dips, ${BLOCKER_COPY[profile.topLowEnergyBlocker]}.`);
   }
   if (profile.bestTimeOfDay !== null) {
-    lines.push(`Best around ${formatHour(profile.bestTimeOfDay)}`);
+    lines.push(`Your strongest window is around ${formatHour(profile.bestTimeOfDay)}.`);
   }
+
   return (
-    <div className="mx-4 mt-4 rounded-xl bg-ice/40 px-4 py-3">
-      <ul className="space-y-1">
-        {lines.map((l) => (
-          <li key={l} className="text-sm leading-snug text-coolslate">
-            {l}
-          </li>
-        ))}
-      </ul>
-      <div className="mt-2 text-xs text-coolslate">
-        {profile.sessionCount} session{profile.sessionCount === 1 ? '' : 's'} · computed live on
-        this device
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="insights-title"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end bg-black/50 p-0 sm:items-center sm:justify-center sm:p-6"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[80vh] w-full max-w-md overflow-auto rounded-t-2xl bg-mist p-5 sm:rounded-2xl"
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <h2 id="insights-title" className="text-base font-semibold text-ink">
+            What Anchor has noticed
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-sm text-coolslate hover:text-ink"
+          >
+            Close
+          </button>
+        </div>
+        <p className="mb-3 text-xs text-coolslate">
+          Learned privately on this device from {profile.sessionCount} session
+          {profile.sessionCount === 1 ? '' : 's'}. Nothing leaves your browser.
+        </p>
+        <ul className="space-y-2 rounded-2xl bg-cloud p-4">
+          {lines.map((l) => (
+            <li key={l} className="text-sm leading-snug text-ink">
+              {l}
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );
 }
 
 const BLOCKER_COPY: Record<string, string> = {
-  too_big: 'steps feel too big',
-  distracted: 'distraction wins',
-  unclear: 'the next action is unclear',
-  tired: 'running on empty',
+  too_big: 'steps can feel too big',
+  distracted: 'distractions pull focus away',
+  unclear: 'a fuzzy first action slows things down',
+  tired: 'fatigue makes starting harder',
   interrupted: 'interruptions break the run',
-  no_time: 'time runs out',
+  no_time: 'time slips away faster than expected',
 };
 
 function formatHour(hour: number): string {
@@ -290,13 +367,33 @@ export function PrivacyInspectorModal({
   payload: OutboundPayload | null;
   onClose: () => void;
 }): JSX.Element | null {
+  useEffect(() => {
+    if (!payload) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [payload, onClose]);
+
   if (!payload) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/60 p-0 sm:items-center sm:p-6">
-      <div className="max-h-[80vh] w-full overflow-auto rounded-t-2xl bg-mist p-4 sm:rounded-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="privacy-title"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end bg-black/60 p-0 sm:items-center sm:justify-center sm:p-6"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[80vh] w-full max-w-md overflow-auto rounded-t-2xl bg-mist p-4 sm:rounded-2xl"
+      >
         <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-base font-semibold">Privacy Inspector</h2>
-          <button type="button" onClick={onClose} className="text-sm text-coolslate">
+          <h2 id="privacy-title" className="text-base font-semibold text-ink">
+            Privacy Inspector
+          </h2>
+          <button type="button" onClick={onClose} className="text-sm text-coolslate hover:text-ink">
             Close
           </button>
         </div>
@@ -304,12 +401,10 @@ export function PrivacyInspectorModal({
           Exact payload that would leave this device. Best-effort masking; originals stay local
           and are restored on return.
         </p>
-        <pre className="overflow-auto rounded-xl bg-ink p-3 text-xs leading-relaxed text-ink">
+        <pre className="overflow-auto rounded-xl bg-ink p-3 text-xs leading-relaxed text-cloud">
           {JSON.stringify(payload, null, 2)}
         </pre>
       </div>
     </div>
   );
 }
-
-
