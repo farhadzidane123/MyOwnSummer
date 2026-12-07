@@ -12,7 +12,9 @@ export type Screen =
   | { name: 'task' }
   | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback'; nextStepIndex: number }
   | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
-  | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] };
+  | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
+  | { name: 'summary'; taskText: string; totalMinutes: number; stepsDone: number; stepCount: number; rescuedCount: number }
+  | { name: 'wrapup' };
 
 const RESCUE_SECONDS = 120; // the 2-minute micro-action
 
@@ -234,12 +236,14 @@ export function TimerScreen({
   stallSeconds,
   stallReasons,
   onFinish,
+  onLogRough,
 }: {
   screen: Extract<Screen, { name: 'timer' }>;
   onStuck: (reason: StallReason) => void;
   stallSeconds: number;
   stallReasons: StallReason[];
   onFinish: () => void;
+  onLogRough: () => void;
 }): JSX.Element {
   const { remainingMs: remaining } = useTimestampTimer(screen.endTimestamp);
   const step = screen.steps[screen.stepIndex];
@@ -284,6 +288,15 @@ export function TimerScreen({
           className="w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold"
         >
           I'm done with this step
+        </button>
+        {/* 1A: the rough-path link is small and unobtrusive — reflection is
+            opt-in, never a toll booth between steps. */}
+        <button
+          type="button"
+          onClick={onLogRough}
+          className="w-full text-sm text-coolslate underline-offset-4 hover:underline"
+        >
+          Wait — it felt rough
         </button>
         <button
           type="button"
@@ -332,8 +345,10 @@ const OBSTACLE_WORDS: Record<Exclude<Obstacle, 'other'>, string> = {
   no_time: 'short on time',
 };
 
-/** Outcome order also sets the pre-selected "mostly ___" word. */
-const OUTCOME_ORDER: Outcome[] = ['done', 'partly_done', 'skipped'];
+/** Outcomes offered during reflection. 1A: 'done' is excluded — this screen
+ *  only opens via the rough link, stuck, or timeout, i.e. the user has
+ *  already signalled the step went sideways. */
+const REFLECTION_OUTCOMES: Outcome[] = ['partly_done', 'skipped'];
 
 export function OutcomeScreen({
   screen,
@@ -350,19 +365,27 @@ export function OutcomeScreen({
   if (outcome === null) {
     return (
       <div className="px-4 py-10">
-        <h1 className="text-xl font-semibold">How did the step go?</h1>
+        <h1 className="text-xl font-semibold">What got in the way?</h1>
         <p className="mt-1 text-sm text-coolslate">One tap — that's the whole diary.</p>
         <div className="mt-6 space-y-3">
-          {OUTCOME_ORDER.map((o) => (
+          {REFLECTION_OUTCOMES.map((o) => (
             <button
               key={o}
               type="button"
               onClick={() => setOutcome(o)}
               className="w-full rounded-2xl bg-cloud px-5 py-4 text-lg font-medium active:bg-ice"
             >
-              {o === 'done' ? 'Done' : o === 'partly_done' ? 'Partly done' : 'Skipped it'}
+              {o === 'partly_done' ? 'Partly done' : 'Skipped it'}
             </button>
           ))}
+          {/* It actually finished after all — close the loop kindly. */}
+          <button
+            type="button"
+            onClick={() => onLog('done')}
+            className="w-full rounded-2xl bg-teal px-5 py-4 text-lg font-medium text-cloud"
+          >
+            Actually, I finished it
+          </button>
         </div>
       </div>
     );
@@ -373,9 +396,9 @@ export function OutcomeScreen({
   const doneFlow = outcome === 'done' && obstacle === null;
   return (
     <div className="px-4 py-10">
-      <h1 className="text-xl font-semibold">Why?</h1>
+      <h1 className="text-xl font-semibold">What made it tough?</h1>
       <p className="mt-4 text-lg leading-relaxed text-ink">
-        {outcome === 'done' && 'I finished, but honestly I felt '}
+        {outcome === 'done' && 'I finished, but honestly it felt '}
         {outcome === 'partly_done' && 'I stopped partly because it felt '}
         {outcome === 'skipped' && 'I skipped it because it felt '}
         <span
@@ -421,6 +444,88 @@ export function OutcomeScreen({
   );
 }
 
+export function SummaryScreen({
+  screen,
+  onStartNew,
+  onWrapUp,
+}: {
+  screen: Extract<Screen, { name: 'summary' }>;
+  onStartNew: () => void;
+  onWrapUp: () => void;
+}): JSX.Element {
+  // Rescued steps are wins, not asterisks — "3 of 3 (1 rescued)" frames the
+  // rescue as what got them over the line, never as a demerit.
+  return (
+    <div className="px-4 py-10">
+      <h1 className="text-xl font-semibold">That's the task done</h1>
+      <p className="mt-1 text-sm text-coolslate">
+        You worked on <span className="text-ink">{screen.taskText}</span> — here's what that took.
+      </p>
+      <div className="mt-6 grid grid-cols-3 gap-2 text-center">
+        <div className="rounded-xl bg-cloud px-2 py-3">
+          <div className="text-2xl font-semibold tabular-nums text-ink">{screen.totalMinutes}</div>
+          <div className="text-xs text-coolslate">minutes spent</div>
+        </div>
+        <div className="rounded-xl bg-cloud px-2 py-3">
+          <div className="text-2xl font-semibold tabular-nums text-ink">
+            {screen.stepsDone}
+            <span className="text-base text-coolslate">/{screen.stepCount}</span>
+          </div>
+          <div className="text-xs text-coolslate">steps done</div>
+        </div>
+        <div className="rounded-xl bg-cloud px-2 py-3">
+          <div className="text-2xl font-semibold tabular-nums text-ink">{screen.rescuedCount}</div>
+          <div className="text-xs text-coolslate">
+            {screen.rescuedCount === 1 ? 'rescue counted' : 'rescues counted'}
+          </div>
+        </div>
+      </div>
+      {screen.rescuedCount > 0 && (
+        <p className="mt-3 text-sm text-teal">
+          A stuck moment became a finish — that's the rescue doing its job.
+        </p>
+      )}
+      <div className="mt-8 space-y-3">
+        <button
+          type="button"
+          onClick={onStartNew}
+          className="w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold text-cloud"
+        >
+          Start something else
+        </button>
+        <button
+          type="button"
+          onClick={onWrapUp}
+          className="w-full rounded-2xl bg-cloud px-5 py-4 text-lg font-medium text-ink"
+        >
+          I'm done for now
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function WrapupScreen({ onComeBack }: { onComeBack: () => void }): JSX.Element {
+  // Calm end state: no questions, no check-in, no streak guilt. The app
+  // simply waits until the user is ready to start again.
+  return (
+    <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 py-10 text-center">
+      <div className="text-4xl">⚓</div>
+      <h1 className="mt-4 text-xl font-semibold">Good work.</h1>
+      <p className="mt-2 max-w-xs text-sm leading-relaxed text-coolslate">
+        Anchor is holding your place. Whenever you're ready, one tap starts the next thing.
+      </p>
+      <button
+        type="button"
+        onClick={onComeBack}
+        className="mt-8 rounded-2xl bg-teal px-8 py-4 text-lg font-semibold text-cloud"
+      >
+        Start something
+      </button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Flow controller wiring the screens to the store
 // ---------------------------------------------------------------------------
@@ -429,6 +534,8 @@ export function useAnchorFlow(
   profile: BehavioralProfile,
   addRow: (r: SessionRow) => Promise<SessionRow>,
   updateRow: (r: SessionRow) => Promise<void>,
+  /** All stored rows, for the end-of-task summary (total minutes etc.). */
+  rows: SessionRow[] = [],
 ) {
   const [screen, setScreen] = useState<Screen>({ name: 'checkin' });
   const [energy, setEnergy] = useState<EnergyLevel>('medium');
@@ -605,27 +712,11 @@ export function useAnchorFlow(
     [energy, addRow],
   );
 
-  const finishStep = useCallback(() => {
-    // 1.6a: accumulate in the ref (never read state set moments earlier).
-    if (stallStartRef.current !== null) {
-      stallSecondsRef.current += Math.round((Date.now() - stallStartRef.current) / 1000);
-      stallStartRef.current = null;
-    }
-    timerStartRef.current = null;
-    setScreen((prev) => {
-      if (prev.name !== 'timer') return prev;
-      return {
-        ...prev,
-        name: 'outcome',
-        stallSeconds: stallSecondsRef.current,
-        stallReasons: [...stallReasonsRef.current],
-      };
-    });
-  }, []);
-
   const logOutcome = useCallback(
     async (outcome: Outcome, obstacle?: Obstacle) => {
-      if (screen.name !== 'outcome') return;
+      // 1A: logOutcome runs from BOTH the outcome screen (full reflection)
+      // and the timer screen (plain "done" tap — no reflection in between).
+      if (screen.name !== 'outcome' && screen.name !== 'timer') return;
       // Double-tap guard: a second tap lands before the screen transition
       // finishes; it must not insert a second row.
       if (loggingRef.current) return;
@@ -679,15 +770,81 @@ export function useAnchorFlow(
           });
           return;
         }
-        // Task finished (or skipped past the end): fresh check-in.
+        // Task finished (or skipped past the end).
+        if (outcome !== 'skipped') {
+          // Completion summary: total minutes, steps done, rescues as wins.
+          // Rows for this task INCLUDE the one just written (rows may lag by
+          // a refresh, so compute from rows + this outcome when needed).
+          const taskRows = rows.filter(
+            (r) => r.taskText === screen.taskText && !r.simulated,
+          );
+          const doneCount =
+            taskRows.filter((r) => r.outcome === 'done' || r.outcome === 'partly_done').length +
+            (taskRows.some((r) => r.id === row.id) ? 0 : 1);
+          const totalMinutes = taskRows.reduce(
+            (sum, r) => sum + (r.actualMinutes ?? 0),
+            row.actualMinutes ?? 0,
+          );
+          const rescuedCount = taskRows.filter((r) => r.wasRescued).length;
+          setScreen({
+            name: 'summary',
+            taskText: screen.taskText,
+            totalMinutes,
+            stepsDone: Math.max(doneCount, outcome === 'done' || outcome === 'partly_done' ? 1 : 0),
+            stepCount: screen.steps.length,
+            rescuedCount,
+          });
+          return;
+        }
+        // Skipped past the end: quiet return, no victory screen.
         setScreen({ name: 'checkin' });
         setTaskDraft('');
       } finally {
         loggingRef.current = false;
       }
     },
-    [screen, energy, addRow, updateRow, rescueUsed],
+    [screen, energy, addRow, updateRow, rescueUsed, rows],
   );
+
+  const finishStep = useCallback(
+    (feltRough: boolean) => {
+      // 1.6a: accumulate in the ref (never read state set moments earlier).
+      if (stallStartRef.current !== null) {
+        stallSecondsRef.current += Math.round((Date.now() - stallStartRef.current) / 1000);
+        stallStartRef.current = null;
+      }
+      timerStartRef.current = null;
+      // 1A: momentum is fragile. A plain "done" tap logs the outcome and
+      // jumps straight to the next step; reflection only appears when the
+      // user asks for it (rough tap), got stuck, or hit the timer end.
+      if (!feltRough) {
+        void logOutcome('done');
+        return;
+      }
+      setScreen((prev) => {
+        if (prev.name !== 'timer') return prev;
+        return {
+          ...prev,
+          name: 'outcome',
+          stallSeconds: stallSecondsRef.current,
+          stallReasons: [...stallReasonsRef.current],
+        };
+      });
+    },
+    [logOutcome],
+  );
+
+  /** From summary/wrapup: start a new task (task entry, draft cleared). */
+  const setScreenTask = useCallback(() => {
+    setTaskDraft('');
+    setScreen({ name: 'task' });
+  }, []);
+
+  /** From summary: calm end state — no questions, no check-in. */
+  const setScreenWrapup = useCallback(() => {
+    setTaskDraft('');
+    setScreen({ name: 'wrapup' });
+  }, []);
 
   /** Hard reset of the flow to the check-in screen (e.g. after a Demo Mode
    *  toggle, so the user never lands mid-session on stale data). */
@@ -758,6 +915,8 @@ export function useAnchorFlow(
     logOutcome,
     goBack,
     canGoBack: screen.name !== 'checkin',
+    setScreenTask,
+    setScreenWrapup,
     resetFlow,
   };
 }

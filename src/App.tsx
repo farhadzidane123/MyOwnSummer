@@ -5,9 +5,11 @@ import {
   CheckinScreen,
   OutcomeScreen,
   StepsScreen,
+  SummaryScreen,
   TaskScreen,
   TimerScreen,
   useAnchorFlow,
+  WrapupScreen,
 } from './ui/screens';
 import {
   AdaptedPill,
@@ -21,7 +23,7 @@ import type { OutboundPayload } from './privacy/masking';
 export default function App(): JSX.Element {
   const { profile, rows, demoState, demoBusy, storageError, setDemo, addRow, updateRow } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
-  const flow = useAnchorFlow(profile, addRow, updateRow);
+  const flow = useAnchorFlow(profile, addRow, updateRow, rows);
 
   const toggleDemo = useCallback(() => {
     if (demoBusy) return;
@@ -95,11 +97,22 @@ export default function App(): JSX.Element {
             onStuck={flow.stuck}
             stallSeconds={flow.screen.stallSeconds}
             stallReasons={flow.screen.stallReasons}
-            onFinish={flow.finishStep}
+            onFinish={() => flow.finishStep(false)}
+            onLogRough={() => flow.finishStep(true)}
           />
         )}
         {flow.screen.name === 'outcome' && (
           <OutcomeScreen screen={flow.screen} onLog={flow.logOutcome} />
+        )}
+        {flow.screen.name === 'summary' && (
+          <SummaryScreen
+            screen={flow.screen}
+            onStartNew={() => flow.setScreenTask()}
+            onWrapUp={() => flow.setScreenWrapup()}
+          />
+        )}
+        {flow.screen.name === 'wrapup' && (
+          <WrapupScreen onComeBack={() => flow.setScreenTask()} />
         )}
       </main>
       <footer className="pb-4">
