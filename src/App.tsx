@@ -10,7 +10,6 @@ import {
   ProjectScreen,
   StepsScreen,
   SummaryScreen,
-  TaskScreen,
   TimerScreen,
   useAnchorFlow,
   WrapupScreen,
@@ -54,7 +53,6 @@ export default function App(): JSX.Element {
     clearSession,
   } = useAnchorStore();
   const [inspecting, setInspecting] = useState<OutboundPayload | null>(null);
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   /** Show the keep-running/hold dialog when leaving an active timer. */
   const [homeDialog, setHomeDialog] = useState(false);
   const flow = useAnchorFlow(profile, addRow, updateRow, rows, {
@@ -79,19 +77,6 @@ export default function App(): JSX.Element {
       flow.goHome(false);
     }
   }, [flow]);
-
-  /** Submitting from the task screen also files the task under the chosen
-   *  project (if any) before breaking it down. */
-  const submitWithProject = useCallback(
-    (taskText: string) => {
-      if (selectedProjectId !== null) {
-        void createTask({ projectsId: selectedProjectId, title: taskText, status: 'open' });
-      }
-      setSelectedProjectId(null);
-      return flow.submitTask(taskText);
-    },
-    [selectedProjectId, createTask, flow],
-  );
 
   /** Finishing a task in the step flow marks the matching open project task
    *  done so the home cards stay honest. */
@@ -166,11 +151,13 @@ export default function App(): JSX.Element {
     (flow.homeView || (flow.screen.name === 'checkin' && activeSession !== null));
 
   const openInspector = useCallback(() => {
-    // 3.2: show the REAL task text (draft or active task), not a placeholder.
+    // 3.2: show the REAL task text (active task), not a placeholder. With
+    // the chat-box home, the draft lives in the CheckinScreen input only;
+    // outside a flow the inspector shows the generic example.
     const taskText =
       flow.screen.name === 'steps' || flow.screen.name === 'timer' || flow.screen.name === 'outcome'
         ? flow.screen.taskText
-        : flow.taskDraft.trim() || 'your next task';
+        : 'your next task';
     setInspecting(
       inspectPayload({
         taskText,
@@ -267,18 +254,6 @@ export default function App(): JSX.Element {
             demoState={demoState}
           />
         ) : null}
-        {flow.screen.name === 'task' && (
-          <TaskScreen
-            onSubmit={submitWithProject}
-            streaming={flow.streaming}
-            draft={flow.taskDraft}
-            onDraftChange={flow.setTaskDraft}
-            projects={projects}
-            onCreateProject={createProject}
-            selectedProjectId={selectedProjectId}
-            onSelectProject={setSelectedProjectId}
-          />
-        )}
         {flow.screen.name === 'steps' && (
           <>
             {showPill && <AdaptedPill profile={profile} />}
@@ -365,6 +340,7 @@ export default function App(): JSX.Element {
     </div>
   );
 }
+
 
 
 

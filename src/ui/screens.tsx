@@ -12,7 +12,6 @@ import type { DemoState } from '../store';
 
 export type Screen =
   | { name: 'checkin' }
-  | { name: 'task' }
   | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback'; nextStepIndex: number }
   | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[]; nextStepIndex?: number }
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
@@ -651,133 +650,6 @@ export function CheckinScreen({
         />
       )}
       <TodayStats rows={rows} />
-    </div>
-  );
-}
-
-export function TaskScreen({
-  onSubmit,
-  streaming,
-  draft,
-  onDraftChange,
-  projects,
-  onCreateProject,
-  selectedProjectId,
-  onSelectProject,
-}: {
-  onSubmit: (taskText: string) => void;
-  streaming: boolean;
-  draft: string;
-  onDraftChange: (v: string) => void;
-  /** Existing projects for the optional add-to-project picker. */
-  projects: ProjectRow[];
-  onCreateProject: (name: string) => Promise<ProjectRow | null>;
-  /** Currently chosen project (null = none). */
-  selectedProjectId: number | null;
-  onSelectProject: (id: number | null) => void;
-}): JSX.Element {
-  const [newProjectName, setNewProjectName] = useState('');
-  const [addingProject, setAddingProject] = useState(false);
-
-  const addProject = async () => {
-    const created = await onCreateProject(newProjectName);
-    if (created?.id !== undefined) {
-      onSelectProject(created.id);
-      setNewProjectName('');
-      setAddingProject(false);
-    }
-  };
-
-  return (
-    <div className="px-4 py-10">
-      <h1 className="text-xl font-semibold">What's the one task?</h1>
-      <p className="mt-1 text-sm text-coolslate">
-        Just one. We'll break it into steps.
-      </p>
-      <form
-        className="mt-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (draft.trim()) onSubmit(draft.trim());
-        }}
-      >
-        <input
-          autoFocus
-          value={draft}
-          onChange={(e) => onDraftChange(e.target.value)}
-          placeholder="e.g. do my assignment"
-          className="w-full rounded-2xl bg-cloud px-4 py-4 text-lg outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
-        />
-        {/* Optional project grouping — hidden complexity by default: only
-            expanded if the user opts in. */}
-        <div className="mt-4">
-          {!addingProject ? (
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedProjectId ?? ''}
-                onChange={(e) => onSelectProject(e.target.value === '' ? null : Number(e.target.value))}
-                className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm text-ink outline-none"
-                aria-label="Add to project"
-              >
-                <option value="">No project</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => setAddingProject(true)}
-                className="rounded-xl bg-cloud px-3 py-2 text-sm text-teal"
-              >
-                + New project
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <input
-                autoFocus
-                value={newProjectName}
-                onChange={(e) => setNewProjectName(e.target.value)}
-                placeholder="Project name"
-                className="flex-1 rounded-xl bg-cloud px-3 py-2 text-sm outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (newProjectName.trim()) void addProject();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => newProjectName.trim() && void addProject()}
-                disabled={!newProjectName.trim()}
-                className="rounded-xl bg-teal px-3 py-2 text-sm font-medium text-cloud disabled:opacity-40"
-              >
-                Add
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAddingProject(false);
-                  setNewProjectName('');
-                }}
-                className="rounded-xl bg-cloud px-3 py-2 text-sm text-coolslate"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-        <button
-          type="submit"
-          disabled={streaming || !draft.trim()}
-          className="mt-4 w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold text-cloud disabled:opacity-40"
-        >
-          {streaming ? 'Breaking it down…' : draft.trim() ? 'Break it down' : 'Type a task first'}
-        </button>
-      </form>
     </div>
   );
 }
@@ -1621,8 +1493,6 @@ export function useAnchorFlow(
   const [energy] = useState<EnergyLevel>('medium');
   const [streaming, setStreaming] = useState(false);
   const [rescueUsed, setRescueUsed] = useState(false);
-  /** Draft of the task the user is typing (lifted so the inspector can show it). */
-  const [taskDraft, setTaskDraft] = useState('');
   /** True when the home screen overlays the flow WITHOUT resetting it. The
    *  underlying screen state (timer etc.) is preserved for instant resume. */
   const [homeView, setHomeView] = useState(false);
@@ -1647,12 +1517,6 @@ export function useAnchorFlow(
    *  double-invokes setState updaters, so DB writes must NEVER happen
    *  inside an updater — they schedule from here (once per tap). */
   const pendingStallRowRef = useRef<SessionRow | null>(null);
-
-  const pickEnergy = useCallback((_e: EnergyLevel) => {
-    // Retired: the home chat input replaced the check-in. Kept as a no-op
-    // so goBack from the task screen still lands on home.
-    setScreen({ name: 'checkin' });
-  }, []);
 
   const submitTask = useCallback(
     async (taskText: string) => {
@@ -1688,7 +1552,6 @@ export function useAnchorFlow(
    *  between "I want to do this" and the first step. */
   const startTaskText = useCallback(
     (taskText: string) => {
-      setTaskDraft('');
       void submitTask(taskText);
     },
     [submitTask],
@@ -1912,7 +1775,6 @@ export function useAnchorFlow(
         }
         // Skipped past the end: quiet return, no victory screen.
         setScreen({ name: 'checkin' });
-        setTaskDraft('');
       } finally {
         loggingRef.current = false;
       }
@@ -1948,15 +1810,13 @@ export function useAnchorFlow(
     [logOutcome],
   );
 
-  /** From summary/wrapup: start a new task (task entry, draft cleared). */
+  /** From summary: start another task — home, where the chat box lives. */
   const setScreenTask = useCallback(() => {
-    setTaskDraft('');
-    setScreen({ name: 'task' });
+    setScreen({ name: 'checkin' });
   }, []);
 
   /** From summary: calm end state — no questions, no check-in. */
   const setScreenWrapup = useCallback(() => {
-    setTaskDraft('');
     setScreen({ name: 'wrapup' });
   }, []);
 
@@ -1982,7 +1842,6 @@ export function useAnchorFlow(
     timerStartRef.current = null;
     setRescueUsed(false);
     setStreaming(false);
-    setTaskDraft('');
     setHomeView(false);
     setScreen({ name: 'checkin' });
   }, []);
@@ -2002,15 +1861,12 @@ export function useAnchorFlow(
     setRescueUsed(false);
     setScreen((prev) => {
       switch (prev.name) {
-        case 'task':
-          return { name: 'checkin' };
         case 'steps':
-          // Discard a mid-stream breakdown and start the task over.
+          // Chat-box home replaced TaskScreen: back from a breakdown
+          // returns to home; the task text is dropped with the flow.
           setStreaming(false);
-          setTaskDraft(prev.taskText);
-          return { name: 'task' };
+          return { name: 'checkin' };
         case 'timer':
-        case 'outcome':
           // Back out of the active step to the task's step list, keeping
           // completed steps checked (nextStepIndex unchanged).
           return {
@@ -2019,6 +1875,13 @@ export function useAnchorFlow(
             steps: prev.steps,
             source: prev.source,
             nextStepIndex: prev.stepIndex,
+          };
+        case 'outcome':
+          // Back out of the reflection to the timer (the step that was
+          // just running); the wall-clock endTimestamp recomputes truth.
+          return {
+            ...prev,
+            name: 'timer',
           };
         case 'project':
         case 'dayview':
@@ -2092,9 +1955,6 @@ export function useAnchorFlow(
     screen,
     energy,
     streaming,
-    taskDraft,
-    setTaskDraft,
-    pickEnergy,
     submitTask,
     startTaskText,
     startStep,
