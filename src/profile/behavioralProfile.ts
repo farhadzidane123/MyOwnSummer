@@ -200,12 +200,16 @@ function hourOfRow(r: SessionRow): number {
 }
 
 /**
- * Hour bucket with the highest completion rate, minimum 2 sessions in the
- * bucket. Returns null when there's no confident signal yet.
+ * Hour bucket with the highest completion rate. Confidence bar: at least
+ * 5 finished sessions overall and 2 in the winning bucket — "peaks around
+ * 4pm" off two sessions undermines the adaptation's credibility, so weak
+ * data returns null (no claim shown). The seeded 14-day history passes.
  */
+export const MIN_SESSIONS_FOR_BEST_TIME = 5;
+
 export function computeBestTimeOfDay(rows: SessionRow[]): number | null {
   const finished = rows.filter((r) => r.outcome !== undefined);
-  if (finished.length === 0) return null;
+  if (finished.length < MIN_SESSIONS_FOR_BEST_TIME) return null;
 
   const buckets = new Map<number, { done: number; total: number }>();
   for (const r of finished) {

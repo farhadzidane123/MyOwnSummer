@@ -168,12 +168,25 @@ describe('computeBestTimeOfDay', () => {
   });
 
   it('ignores hour buckets with fewer than 2 sessions', () => {
+    const rows: SessionRow[] = [];
+    // 5 finished sessions total (meets the confidence bar); the lone 7am
+    // session is still ignored as a bucket with < 2 sessions.
+    rows.push(row({ startedAt: hourAt(7), hourOfDay: 7, outcome: 'done' })); // lone 7am
+    for (let i = 0; i < 4; i++) {
+      rows.push(row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }));
+    }
+    expect(computeBestTimeOfDay(rows)).toBe(10);
+  });
+
+  it('returns null below the confidence bar (fewer than 5 finished sessions)', () => {
     const rows = [
-      row({ startedAt: hourAt(7), hourOfDay: 7, outcome: 'done' }), // lone 7am session
+      row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }),
+      row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }),
       row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }),
       row({ startedAt: hourAt(10), hourOfDay: 10, outcome: 'done' }),
     ];
-    expect(computeBestTimeOfDay(rows)).toBe(10);
+    // Only 4 finished sessions: no "peaks around X" claim is credible yet.
+    expect(computeBestTimeOfDay(rows)).toBeNull();
   });
 });
 

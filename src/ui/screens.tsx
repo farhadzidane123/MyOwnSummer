@@ -79,7 +79,7 @@ export function TaskScreen({
           disabled={streaming || !draft.trim()}
           className="mt-4 w-full rounded-2xl bg-stone-100 px-5 py-4 text-lg font-semibold text-stone-900 disabled:opacity-40"
         >
-          {streaming ? 'Breaking it down…' : 'Break it down'}
+          {streaming ? 'Breaking it down…' : draft.trim() ? 'Break it down' : 'Type a task first'}
         </button>
       </form>
     </div>
@@ -117,6 +117,9 @@ export function StepsScreen({
             : `${rawMinutes} min · one thing at a time`
           : '…'}
       </p>
+      {/* 2.2 win 5: repeat the task so the steps have context; matters most
+          when fallback steps are generic ("Gather the one thing…"). */}
+      <p className="mt-3 text-xs text-stone-500">For: {screen.taskText}</p>
       {visibleSteps.length === 0 && (
         <p className="mt-6 animate-pulse text-stone-400">Streaming your steps…</p>
       )}
@@ -166,13 +169,37 @@ export function TimerScreen({
 }): JSX.Element {
   const { remainingMs: remaining } = useTimestampTimer(screen.endTimestamp);
   const step = screen.steps[screen.stepIndex];
+  // 2.2 win 4: a real, obvious button (details/summary's disclosure triangle
+  // reads as a settings widget, not a call for help).
+  const [showStuck, setShowStuck] = useState(false);
+  const totalMs = Math.max(1, screen.endTimestamp - screen.startedAt);
+  // 2.2 win 3: ring fraction shrinks as time disappears — a glance conveys
+  // remaining time for time-blind users; digits alone don't.
+  const fraction = Math.max(0, Math.min(1, remaining / totalMs));
+  const C = 2 * Math.PI * 88; // ring radius in SVG units
   return (
     <div className="px-4 py-10">
       <div className="text-center">
         <div className="text-xs uppercase tracking-wide text-stone-500">
           Step {screen.stepIndex + 1} of {screen.steps.length}
         </div>
-        <div className="mt-2 text-6xl font-bold tabular-nums">{formatRemaining(remaining)}</div>
+        <div className="relative mx-auto mt-4 flex h-56 w-56 items-center justify-center">
+          <svg viewBox="0 0 200 200" className="absolute inset-0 -rotate-90">
+            <circle cx="100" cy="100" r="88" fill="none" stroke="#44403c" strokeWidth="8" />
+            <circle
+              cx="100"
+              cy="100"
+              r="88"
+              fill="none"
+              stroke={fraction > 0.25 ? '#10b981' : '#f59e0b'}
+              strokeWidth="8"
+              strokeLinecap="round"
+              strokeDasharray={C}
+              strokeDashoffset={C * (1 - fraction)}
+            />
+          </svg>
+          <div className="text-5xl font-bold tabular-nums">{formatRemaining(remaining)}</div>
+        </div>
         <div className="mx-auto mt-4 max-w-sm text-stone-300">{step?.text}</div>
       </div>
 
@@ -184,33 +211,39 @@ export function TimerScreen({
         >
           I'm done with this step
         </button>
-        <details className="rounded-2xl bg-stone-800 px-5 py-4">
-          <summary className="cursor-pointer text-lg font-medium text-amber-300">
-            I'm stuck{stallSeconds > 0 ? ` (${Math.round(stallSeconds / 60)} min stalled)` : ''}
-          </summary>
-          <p className="mt-2 text-sm text-stone-400">One tap — why?</p>
-          <div className="mt-3 space-y-2">
-            {(['too_big', 'distracted', 'unclear'] as StallReason[]).map((reason) => (
-              <button
-                key={reason}
-                type="button"
-                onClick={() => onStuck(reason)}
-                className="w-full rounded-xl bg-stone-700 px-4 py-3 text-left text-stone-100"
-              >
-                {reason === 'too_big'
-                  ? 'Feels too big'
-                  : reason === 'distracted'
-                    ? 'Got distracted'
-                    : 'Not sure what to do'}
-              </button>
-            ))}
+        <button
+          type="button"
+          onClick={() => setShowStuck((v) => !v)}
+          className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-lg font-medium text-amber-300"
+        >
+          I'm stuck{stallSeconds > 0 ? ` (${Math.round(stallSeconds / 60)} min stalled)` : ''}
+        </button>
+        {showStuck && (
+          <div className="rounded-2xl bg-stone-800/60 px-5 py-4">
+            <p className="text-sm text-stone-400">One tap — why?</p>
+            <div className="mt-3 space-y-2">
+              {(['too_big', 'distracted', 'unclear'] as StallReason[]).map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => onStuck(reason)}
+                  className="w-full rounded-xl bg-stone-700 px-4 py-3 text-left text-stone-100"
+                >
+                  {reason === 'too_big'
+                    ? 'Feels too big'
+                    : reason === 'distracted'
+                      ? 'Got distracted'
+                      : 'Not sure what to do'}
+                </button>
+              ))}
+            </div>
+            {stallReasons.length > 0 && (
+              <p className="mt-2 text-xs text-stone-500">
+                Rescue shrinks this step to a 2-minute micro-action.
+              </p>
+            )}
           </div>
-          {stallReasons.length > 0 && (
-            <p className="mt-2 text-xs text-stone-500">
-              Rescue shrinks this step to a 2-minute micro-action.
-            </p>
-          )}
-        </details>
+        )}
       </div>
     </div>
   );
@@ -339,6 +372,8 @@ export function useAnchorFlow(
   /** Stall seconds accumulated in refs so callbacks never read stale state. */
   const stallSecondsRef = useRef(0);
   const stallReasonsRef = useRef<StallReason[]>([]);
+  /** When the current timer started (for the stall window). */
+  const timerStartRef = useRef<number | null>(null);
   /** In-flight guard: a double-tapped outcome button must not insert twice. */
   const loggingRef = useRef(false);
   /** Latest timer-screen state for the row write. React StrictMode
@@ -386,6 +421,9 @@ export function useAnchorFlow(
       // A fresh step has no rescue in flight; clear any stale original
       // estimate from a previous step of the same task.
       originalEstimateRef.current = null;
+      // Stall window is measured from timer start (2.1d): the user who sits
+      // frozen for 3 minutes before tapping "stuck" stalled for 3 minutes.
+      timerStartRef.current = Date.now();
       setScreen((prev) => {
         if (prev.name !== 'steps') return prev;
         const step = prev.steps[stepIndex];
@@ -415,7 +453,11 @@ export function useAnchorFlow(
     (reason: StallReason) => {
       // 1.6: capture stall start (once) and write a partial session row
       // immediately so the rescue is durable in IndexedDB, not just state.
-      if (stallStartRef.current === null) stallStartRef.current = Date.now();
+      // The stall window starts at TIMER start — the real stall is all the
+      // time the user sat there before tapping, not just time after the tap.
+      if (stallStartRef.current === null) {
+        stallStartRef.current = timerStartRef.current ?? Date.now();
+      }
       stallReasonsRef.current = [...stallReasonsRef.current, reason];
       const now = Date.now();
 
@@ -431,14 +473,15 @@ export function useAnchorFlow(
         }
 
         // Shrink the current step to a 2-minute micro-action for the TIMER
-        // and the display. The row's estimate comes from
-        // originalEstimateRef, never from this mutated value.
+        // and the display. Strip any previous rescue suffix first so repeat
+        // taps never stack "just start, 2 minutes only" onto itself.
         const steps = [...prev.steps];
         const cur = steps[prev.stepIndex];
         if (cur) {
+          const stripped = cur.text.split(' — just start')[0];
           steps[prev.stepIndex] = {
             ...cur,
-            text: `Micro-step: ${cur.text.replace(/^Micro-step: /, '').split('.')[0] ?? cur.text} — just start, 2 minutes only`,
+            text: `${stripped} — just start, 2 minutes only`,
             estimatedMinutes: Math.min(cur.estimatedMinutes, 2),
           };
         }
@@ -494,6 +537,7 @@ export function useAnchorFlow(
       stallSecondsRef.current += Math.round((Date.now() - stallStartRef.current) / 1000);
       stallStartRef.current = null;
     }
+    timerStartRef.current = null;
     setScreen((prev) => {
       if (prev.name !== 'timer') return prev;
       return {
@@ -579,6 +623,7 @@ export function useAnchorFlow(
     stalledRowRef.current = null;
     pendingStallRowRef.current = null;
     originalEstimateRef.current = null;
+    timerStartRef.current = null;
     setRescueUsed(false);
     setStreaming(false);
     setTaskDraft('');
