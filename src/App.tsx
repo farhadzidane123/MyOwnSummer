@@ -62,7 +62,7 @@ export default function App(): JSX.Element {
         onInspect={openInspector}
       />
       {storageError && (
-        <div className="mx-4 mt-3 rounded-xl border border-red-800 bg-red-900/40 p-3 text-sm text-red-100">
+        <div className="mx-4 mt-3 rounded-xl border border-coral bg-coral/10 p-3 text-sm text-ink">
           Storage unavailable — sessions can't be saved. Private-browsing mode or a full
           browser storage quota is usually the cause. The timer and steps still work, but
           nothing will be remembered.
@@ -109,3 +109,4 @@ export default function App(): JSX.Element {
     </div>
   );
 }
+

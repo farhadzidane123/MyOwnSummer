@@ -1,7 +1,26 @@
 @import "tailwindcss";
 
+/*
+ * Palette: "Arctic Mist & Deep Teal" (crisp focus & clarity).
+ *   Cool Mist #EFF3F6  canvas        Pure Cloud #FFFFFF  card surface
+ *   Ice Gray #DCE3EA   borders       Slate Ink #1B2631   primary text
+ *   Cool Slate #5D6D7E secondary    Cerulean Teal #2B7A9B primary accent
+ *   Soft Amber #E0A44C reward        Muted Coral #D9776C gentle alert
+ */
+@theme {
+  --color-mist: #eff3f6;
+  --color-cloud: #ffffff;
+  --color-ice: #dce3ea;
+  --color-ink: #1b2631;
+  --color-coolslate: #5d6d7e;
+  --color-teal: #2b7a9b;
+  --color-teal-deep: #24647e;
+  --color-amber-soft: #e0a44c;
+  --color-coral: #d9776c;
+}
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
@@ -11,6 +30,6 @@ body,
 }
 
 body {
-  @apply bg-stone-900 text-stone-100 antialiased;
+  @apply bg-mist text-ink antialiased;
   overscroll-behavior-y: contain;
 }

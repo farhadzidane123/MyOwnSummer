@@ -44,29 +44,29 @@ export function CheckinScreen({
     <div className="px-4 py-6">
       {/* Wireframe-inspired greeting header: friendly, no login needed. */}
       <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-stone-800 text-lg">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-cloud text-lg">
           ⚓
         </div>
         <div>
           <div className="text-xl font-semibold">{greetingFor(new Date().getHours())}</div>
-          <div className="text-xs text-stone-500">
+          <div className="text-xs text-coolslate">
             {demoState === 'day14' ? 'simulating a 14-day history' : 'one thing at a time'}
           </div>
         </div>
       </div>
       <WeekStrip rows={rows} />
       <h2 className="mt-8 text-lg font-semibold">How's your energy right now?</h2>
-      <p className="mt-1 text-sm text-stone-400">One tap. That's the whole check-in.</p>
+      <p className="mt-1 text-sm text-coolslate">One tap. That's the whole check-in.</p>
       <div className="mt-4 space-y-3">
         {options.map((o) => (
           <button
             key={o.value}
             type="button"
             onClick={() => onPick(o.value)}
-            className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-left active:bg-stone-700"
+            className="w-full rounded-2xl bg-cloud px-5 py-4 text-left active:bg-ice"
           >
             <div className="text-lg font-medium">{o.label}</div>
-            <div className="text-sm text-stone-400">{o.hint}</div>
+            <div className="text-sm text-coolslate">{o.hint}</div>
           </button>
         ))}
       </div>
@@ -91,7 +91,7 @@ export function TaskScreen({
   return (
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">What's the one task?</h1>
-      <p className="mt-1 text-sm text-stone-400">
+      <p className="mt-1 text-sm text-coolslate">
         Just one. We'll break it into steps sized for {energy} energy.
       </p>
       <form
@@ -106,12 +106,12 @@ export function TaskScreen({
           value={draft}
           onChange={(e) => onDraftChange(e.target.value)}
           placeholder="e.g. do my assignment"
-          className="w-full rounded-2xl bg-stone-800 px-4 py-4 text-lg outline-none placeholder:text-stone-600 focus:ring-2 focus:ring-stone-500"
+          className="w-full rounded-2xl bg-cloud px-4 py-4 text-lg outline-none placeholder:text-coolslate focus:ring-2 focus:ring-teal"
         />
         <button
           type="submit"
           disabled={streaming || !draft.trim()}
-          className="mt-4 w-full rounded-2xl bg-stone-100 px-5 py-4 text-lg font-semibold text-stone-900 disabled:opacity-40"
+          className="mt-4 w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold text-cloud disabled:opacity-40"
         >
           {streaming ? 'Breaking it down…' : draft.trim() ? 'Break it down' : 'Type a task first'}
         </button>
@@ -151,7 +151,7 @@ export function StepsScreen({
       <h1 className="text-xl font-semibold">
         {screen.nextStepIndex === 0 ? "Here's your first step" : 'Keep going'}
       </h1>
-      <p className="mt-1 text-sm text-stone-400">
+      <p className="mt-1 text-sm text-coolslate">
         {next
           ? rawMinutes !== undefined && Math.round(paddedMinutes!) !== rawMinutes
             ? `${formatMinutes(rawMinutes)} → ${formatMinutes(paddedMinutes!)} · ${profile.timeEstimationMultiplier}x from your history`
@@ -160,9 +160,9 @@ export function StepsScreen({
       </p>
       {/* 2.2 win 5: repeat the task so the steps have context; matters most
           when fallback steps are generic ("Gather the one thing…"). */}
-      <p className="mt-3 text-xs text-stone-500">For: {screen.taskText}</p>
+      <p className="mt-3 text-xs text-coolslate">For: {screen.taskText}</p>
       {visibleSteps.length === 0 && (
-        <p className="mt-6 animate-pulse text-stone-400">Streaming your steps…</p>
+        <p className="mt-6 animate-pulse text-coolslate">Streaming your steps…</p>
       )}
       {/* Wireframe-inspired checklist rail: steps connected by a vertical
           line; completed steps get a checkmark, the next step is the
@@ -175,17 +175,17 @@ export function StepsScreen({
             {/* rail segment above each item */}
             <div
               className={`absolute left-[14px] top-[-16px] w-0.5 rounded ${
-                i === 0 ? 'bg-transparent' : done ? 'bg-emerald-600' : 'bg-stone-700'
+                i === 0 ? 'bg-transparent' : done ? 'bg-teal' : 'bg-ice'
               } h-4`}
             />
             {/* check circle */}
             <div
               className={`absolute left-0 top-0 flex h-7 w-7 items-center justify-center rounded-full border-2 text-sm ${
                 done
-                  ? 'border-emerald-600 bg-emerald-600 text-stone-50'
+                  ? 'border-teal bg-teal text-cloud'
                   : isNext
-                    ? 'border-emerald-500 text-emerald-400'
-                    : 'border-stone-600 text-stone-500'
+                    ? 'border-teal text-cloud'
+                    : 'border-ice text-coolslate'
               }`}
             >
               {done ? '✓' : i + 1}
@@ -196,14 +196,14 @@ export function StepsScreen({
               disabled={done}
               className={`w-full rounded-2xl px-5 py-4 text-left ${
                 isNext
-                  ? 'bg-stone-100 text-stone-900'
-                  : 'bg-stone-800 text-stone-100 font-medium opacity-80'
+                  ? 'bg-teal text-cloud'
+                  : 'bg-cloud text-ink font-medium opacity-80'
               } disabled:opacity-50`}
             >
               <span className={`text-lg ${isNext ? 'font-semibold' : 'font-medium'}`}>
                 {step.text}
               </span>
-              <div className="text-sm font-normal text-stone-500">
+              <div className="text-sm font-normal text-coolslate">
                 {isNext
                   ? 'Tap to start the timer'
                   : done
@@ -215,12 +215,12 @@ export function StepsScreen({
         );
       })}
       {visibleSteps.length > 0 && screen.steps.length > visibleSteps.length && (
-        <p className="mt-3 text-xs text-stone-500">
+        <p className="mt-3 text-xs text-coolslate">
           +{screen.steps.length - visibleSteps.length} more steps after these — shown one at a time.
         </p>
       )}
       {screen.source === 'fallback' && visibleSteps.length > 0 && (
-        <p className="mt-3 text-xs text-amber-400">
+        <p className="mt-3 text-xs text-amber-soft">
           Offline steps used — the AI breakdown was unavailable.
         </p>
       )}
@@ -254,18 +254,18 @@ export function TimerScreen({
   return (
     <div className="px-4 py-10">
       <div className="text-center">
-        <div className="text-xs uppercase tracking-wide text-stone-500">
+        <div className="text-xs uppercase tracking-wide text-coolslate">
           Step {screen.stepIndex + 1} of {screen.steps.length}
         </div>
         <div className="relative mx-auto mt-4 flex h-56 w-56 items-center justify-center">
           <svg viewBox="0 0 200 200" className="absolute inset-0 -rotate-90">
-            <circle cx="100" cy="100" r="88" fill="none" stroke="#44403c" strokeWidth="8" />
+            <circle cx="100" cy="100" r="88" fill="none" stroke="#dce3ea" strokeWidth="8" />
             <circle
               cx="100"
               cy="100"
               r="88"
               fill="none"
-              stroke={fraction > 0.25 ? '#10b981' : '#f59e0b'}
+              stroke={fraction > 0.25 ? '#2b7a9b' : '#e0a44c'}
               strokeWidth="8"
               strokeLinecap="round"
               strokeDasharray={C}
@@ -274,34 +274,34 @@ export function TimerScreen({
           </svg>
           <div className="text-5xl font-bold tabular-nums">{formatRemaining(remaining)}</div>
         </div>
-        <div className="mx-auto mt-4 max-w-sm text-stone-300">{step?.text}</div>
+        <div className="mx-auto mt-4 max-w-sm text-coolslate">{step?.text}</div>
       </div>
 
       <div className="mt-10 space-y-3">
         <button
           type="button"
           onClick={onFinish}
-          className="w-full rounded-2xl bg-emerald-600 px-5 py-4 text-lg font-semibold"
+          className="w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold"
         >
           I'm done with this step
         </button>
         <button
           type="button"
           onClick={() => setShowStuck((v) => !v)}
-          className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-lg font-medium text-amber-300"
+          className="w-full rounded-2xl bg-cloud px-5 py-4 text-lg font-medium text-amber-soft"
         >
           I'm stuck{stallSeconds > 0 ? ` (${Math.round(stallSeconds / 60)} min stalled)` : ''}
         </button>
         {showStuck && (
-          <div className="rounded-2xl bg-stone-800/60 px-5 py-4">
-            <p className="text-sm text-stone-400">One tap — why?</p>
+          <div className="rounded-2xl bg-cloud px-5 py-4">
+            <p className="text-sm text-coolslate">One tap — why?</p>
             <div className="mt-3 space-y-2">
               {(['too_big', 'distracted', 'unclear'] as StallReason[]).map((reason) => (
                 <button
                   key={reason}
                   type="button"
                   onClick={() => onStuck(reason)}
-                  className="w-full rounded-xl bg-stone-700 px-4 py-3 text-left text-stone-100"
+                  className="w-full rounded-xl bg-ice px-4 py-3 text-left text-ink"
                 >
                   {reason === 'too_big'
                     ? 'Feels too big'
@@ -312,7 +312,7 @@ export function TimerScreen({
               ))}
             </div>
             {stallReasons.length > 0 && (
-              <p className="mt-2 text-xs text-stone-500">
+              <p className="mt-2 text-xs text-coolslate">
                 Rescue shrinks this step to a 2-minute micro-action.
               </p>
             )}
@@ -351,14 +351,14 @@ export function OutcomeScreen({
     return (
       <div className="px-4 py-10">
         <h1 className="text-xl font-semibold">How did the step go?</h1>
-        <p className="mt-1 text-sm text-stone-400">One tap — that's the whole diary.</p>
+        <p className="mt-1 text-sm text-coolslate">One tap — that's the whole diary.</p>
         <div className="mt-6 space-y-3">
           {OUTCOME_ORDER.map((o) => (
             <button
               key={o}
               type="button"
               onClick={() => setOutcome(o)}
-              className="w-full rounded-2xl bg-stone-800 px-5 py-4 text-lg font-medium active:bg-stone-700"
+              className="w-full rounded-2xl bg-cloud px-5 py-4 text-lg font-medium active:bg-ice"
             >
               {o === 'done' ? 'Done' : o === 'partly_done' ? 'Partly done' : 'Skipped it'}
             </button>
@@ -374,13 +374,13 @@ export function OutcomeScreen({
   return (
     <div className="px-4 py-10">
       <h1 className="text-xl font-semibold">Why?</h1>
-      <p className="mt-4 text-lg leading-relaxed text-stone-200">
+      <p className="mt-4 text-lg leading-relaxed text-ink">
         {outcome === 'done' && 'I finished, but honestly I felt '}
         {outcome === 'partly_done' && 'I stopped partly because it felt '}
         {outcome === 'skipped' && 'I skipped it because it felt '}
         <span
           className={`font-semibold ${
-            obstacle ? 'rounded bg-amber-600/90 px-1.5 text-stone-50' : 'text-stone-400'
+            obstacle ? 'rounded bg-coral/90 px-1.5 text-cloud' : 'text-coolslate'
           }`}
         >
           {obstacle && obstacle !== 'other' ? OBSTACLE_WORDS[obstacle] : '____'}
@@ -400,8 +400,8 @@ export function OutcomeScreen({
               }}
               className={`rounded-xl px-3 py-2 text-sm ${
                 obstacle === ob
-                  ? 'bg-amber-600 text-stone-50'
-                  : 'bg-stone-800/60 text-stone-300 active:bg-stone-700'
+                  ? 'bg-coral text-cloud'
+                  : 'bg-cloud text-coolslate active:bg-ice'
               }`}
             >
               {OBSTACLE_WORDS[ob]}
@@ -412,7 +412,7 @@ export function OutcomeScreen({
         <button
           type="button"
           onClick={() => onLog(outcome)}
-          className="mt-6 w-full rounded-2xl bg-emerald-600 px-5 py-4 text-lg font-semibold"
+          className="mt-6 w-full rounded-2xl bg-teal px-5 py-4 text-lg font-semibold"
         >
           It went fine — next step
         </button>
@@ -722,3 +722,6 @@ export function useAnchorFlow(
 }
 
 export { remainingMs };
+
+
+

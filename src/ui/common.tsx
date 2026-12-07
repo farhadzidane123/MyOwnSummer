@@ -45,15 +45,15 @@ export function WeekStrip({ rows }: { rows: SessionRow[] }): JSX.Element {
         const active = activeDays.has(d.toDateString());
         return (
           <div key={`${label}-${i}`} className="flex flex-col items-center gap-1">
-            <div className="text-xs text-stone-500">{label}</div>
+            <div className="text-xs text-coolslate">{label}</div>
             <div
               className={`flex h-8 w-8 items-center justify-center rounded-full text-sm tabular-nums ${
-                isToday ? 'bg-emerald-600 font-semibold text-stone-50' : 'text-stone-300'
+                isToday ? 'bg-teal font-semibold text-cloud' : 'text-coolslate'
               }`}
             >
               {d.getDate()}
             </div>
-            <div className={`h-1 w-1 rounded-full ${active ? 'bg-emerald-500' : 'bg-transparent'}`} />
+            <div className={`h-1 w-1 rounded-full ${active ? 'bg-teal' : 'bg-transparent'}`} />
           </div>
         );
       })}
@@ -77,7 +77,7 @@ export function Header({
       <div className="flex items-baseline gap-2">
         <span className="text-lg font-bold tracking-tight">⚓ Anchor</span>
         {demoState === 'day14' && (
-          <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs text-amber-300">
+          <span className="rounded-full bg-amber-soft/15 px-2 py-0.5 text-xs text-amber-soft">
             Simulated 14-day history
           </span>
         )}
@@ -86,7 +86,7 @@ export function Header({
         <button
           type="button"
           onClick={onInspect}
-          className="rounded-lg bg-stone-800 px-3 py-1.5 text-xs text-stone-300"
+          className="rounded-lg bg-cloud px-3 py-1.5 text-xs text-coolslate"
         >
           Privacy Inspector
         </button>
@@ -94,7 +94,7 @@ export function Header({
           type="button"
           onClick={onToggleDemo}
           disabled={demoBusy}
-          className="rounded-lg bg-stone-800 px-3 py-1.5 text-xs font-medium text-stone-200 disabled:opacity-40"
+          className="rounded-lg bg-cloud px-3 py-1.5 text-xs font-medium text-ink disabled:opacity-40"
         >
           {demoBusy
             ? 'Switching…'
@@ -110,13 +110,13 @@ export function Header({
 export function AdaptedPill({ profile }: { profile: BehavioralProfile }): JSX.Element | null {
   if (profile.adaptations.length === 0) return null;
   return (
-    <div className="mx-4 mt-3 rounded-xl border border-emerald-700/50 bg-emerald-900/30 p-3">
-      <div className="text-xs font-semibold uppercase tracking-wide text-emerald-400">
+    <div className="mx-4 mt-3 rounded-xl border border-teal/40 bg-teal/10 p-3">
+      <div className="text-xs font-semibold uppercase tracking-wide text-teal">
         Adapted for you
       </div>
       <ul className="mt-1 space-y-1">
         {profile.adaptations.map((a) => (
-          <li key={a} className="text-sm leading-snug text-emerald-100">
+          <li key={a} className="text-sm leading-snug text-ink">
             {a}
           </li>
         ))}
@@ -151,24 +151,24 @@ export function TodayStats({ rows }: { rows: SessionRow[] }): JSX.Element {
   const C = 2 * Math.PI * 34;
   return (
     <div className="mt-6 grid grid-cols-2 gap-2">
-      <div className="rounded-xl bg-stone-800/60 px-3 py-3">
-        <div className="text-2xl font-semibold tabular-nums text-stone-100">{doneToday}</div>
-        <div className="text-xs text-stone-400">
+      <div className="rounded-xl bg-cloud px-3 py-3">
+        <div className="text-2xl font-semibold tabular-nums text-ink">{doneToday}</div>
+        <div className="text-xs text-coolslate">
           step{doneToday === 1 ? '' : 's'} finished today
         </div>
         {startedToday > doneToday && (
-          <div className="mt-1 text-xs text-stone-500">{startedToday - doneToday} in progress</div>
+          <div className="mt-1 text-xs text-coolslate">{startedToday - doneToday} in progress</div>
         )}
       </div>
-      <div className="flex items-center gap-3 rounded-xl bg-stone-800/60 px-3 py-3">
+      <div className="flex items-center gap-3 rounded-xl bg-cloud px-3 py-3">
         <svg viewBox="0 0 80 80" className="h-16 w-16 -rotate-90 shrink-0">
-          <circle cx="40" cy="40" r="34" fill="none" stroke="#44403c" strokeWidth="10" />
+          <circle cx="40" cy="40" r="34" fill="none" stroke="#dce3ea" strokeWidth="10" />
           <circle
             cx="40"
             cy="40"
             r="34"
             fill="none"
-            stroke="#10b981"
+            stroke="#2b7a9b"
             strokeWidth="10"
             strokeLinecap="round"
             strokeDasharray={C}
@@ -176,8 +176,8 @@ export function TodayStats({ rows }: { rows: SessionRow[] }): JSX.Element {
           />
         </svg>
         <div>
-          <div className="text-2xl font-semibold tabular-nums text-stone-100">{pct}%</div>
-          <div className="text-xs text-stone-400">
+          <div className="text-2xl font-semibold tabular-nums text-ink">{pct}%</div>
+          <div className="text-xs text-coolslate">
             {total === 0 ? 'no tasks yet' : `${finished} of ${total} tasks today`}
           </div>
         </div>
@@ -204,15 +204,15 @@ export function ProfileMetrics({ profile }: { profile: BehavioralProfile }): JSX
     lines.push(`Best around ${formatHour(profile.bestTimeOfDay)}`);
   }
   return (
-    <div className="mx-4 mt-4 rounded-xl bg-stone-800/40 px-4 py-3">
+    <div className="mx-4 mt-4 rounded-xl bg-ice/40 px-4 py-3">
       <ul className="space-y-1">
         {lines.map((l) => (
-          <li key={l} className="text-sm leading-snug text-stone-300">
+          <li key={l} className="text-sm leading-snug text-coolslate">
             {l}
           </li>
         ))}
       </ul>
-      <div className="mt-2 text-xs text-stone-500">
+      <div className="mt-2 text-xs text-coolslate">
         {profile.sessionCount} session{profile.sessionCount === 1 ? '' : 's'} · computed live on
         this device
       </div>
@@ -245,21 +245,23 @@ export function PrivacyInspectorModal({
   if (!payload) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/60 p-0 sm:items-center sm:p-6">
-      <div className="max-h-[80vh] w-full overflow-auto rounded-t-2xl bg-stone-900 p-4 sm:rounded-2xl">
+      <div className="max-h-[80vh] w-full overflow-auto rounded-t-2xl bg-mist p-4 sm:rounded-2xl">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-base font-semibold">Privacy Inspector</h2>
-          <button type="button" onClick={onClose} className="text-sm text-stone-400">
+          <button type="button" onClick={onClose} className="text-sm text-coolslate">
             Close
           </button>
         </div>
-        <p className="mb-3 text-xs text-stone-400">
+        <p className="mb-3 text-xs text-coolslate">
           Exact payload that would leave this device. Best-effort masking; originals stay local
           and are restored on return.
         </p>
-        <pre className="overflow-auto rounded-xl bg-stone-950 p-3 text-xs leading-relaxed text-stone-200">
+        <pre className="overflow-auto rounded-xl bg-ink p-3 text-xs leading-relaxed text-ink">
           {JSON.stringify(payload, null, 2)}
         </pre>
       </div>
     </div>
   );
 }
+
+
