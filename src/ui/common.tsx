@@ -66,15 +66,30 @@ export function Header({
   demoBusy,
   onToggleDemo,
   onInspect,
+  onBack,
+  canGoBack,
 }: {
   demoState: DemoState;
   demoBusy: boolean;
   onToggleDemo: () => void;
   onInspect: () => void;
+  /** Step back one screen in the flow (e.g. wrong energy picked). */
+  onBack: () => void;
+  canGoBack: boolean;
 }): JSX.Element {
   return (
     <header className="flex items-center justify-between gap-2 px-4 pt-4">
       <div className="flex items-baseline gap-2">
+        {canGoBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-cloud text-ink"
+          >
+            ←
+          </button>
+        )}
         <span className="text-lg font-bold tracking-tight">⚓ Anchor</span>
         {demoState === 'day14' && (
           <span className="rounded-full bg-amber-soft/15 px-2 py-0.5 text-xs text-amber-soft">

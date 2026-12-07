@@ -60,6 +60,8 @@ export default function App(): JSX.Element {
         demoBusy={demoBusy}
         onToggleDemo={toggleDemo}
         onInspect={openInspector}
+        onBack={flow.goBack}
+        canGoBack={flow.canGoBack}
       />
       {storageError && (
         <div className="mx-4 mt-3 rounded-xl border border-coral bg-coral/10 p-3 text-sm text-ink">

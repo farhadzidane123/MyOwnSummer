@@ -705,6 +705,45 @@ export function useAnchorFlow(
     setScreen({ name: 'checkin' });
   }, []);
 
+  /** Step back one screen. Abandoning a timer step (or an outcome mid-way)
+   *  cancels any in-flight session cleanly: stall refs reset and any
+   *  un-finished partial row stays as-is (never double-written). */
+  const goBack = useCallback(() => {
+    // Cancel any stall/rescue tracking for the abandoned step.
+    stallStartRef.current = null;
+    stallSecondsRef.current = 0;
+    stallReasonsRef.current = [];
+    stalledRowRef.current = null;
+    pendingStallRowRef.current = null;
+    originalEstimateRef.current = null;
+    timerStartRef.current = null;
+    setRescueUsed(false);
+    setScreen((prev) => {
+      switch (prev.name) {
+        case 'task':
+          return { name: 'checkin' };
+        case 'steps':
+          // Discard a mid-stream breakdown and start the task over.
+          setStreaming(false);
+          setTaskDraft(prev.taskText);
+          return { name: 'task' };
+        case 'timer':
+        case 'outcome':
+          // Back out of the active step to the task's step list, keeping
+          // completed steps checked (nextStepIndex unchanged).
+          return {
+            name: 'steps',
+            taskText: prev.taskText,
+            steps: prev.steps,
+            source: prev.source,
+            nextStepIndex: prev.stepIndex,
+          };
+        default:
+          return prev;
+      }
+    });
+  }, []);
+
   return {
     screen,
     energy,
@@ -717,6 +756,8 @@ export function useAnchorFlow(
     stuck,
     finishStep,
     logOutcome,
+    goBack,
+    canGoBack: screen.name !== 'checkin',
     resetFlow,
   };
 }
