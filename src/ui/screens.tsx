@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { BehavioralProfile } from '../profile/behavioralProfile';
 import type { EnergyLevel, Obstacle, Outcome, ProjectRow, SessionRow, StallReason, TaskRow, ActiveSessionRow } from '../db/schema';
 import { streamBreakdown, type GeneratedStep } from '../llm/breakdown';
 import { compressImage, extractTasksFromImage, parseTaskList } from '../llm/image';
+import { isSpeechSupported, SpeechInput } from '../voice/speech';
 import type { ClassifiedMessage } from '../llm/classify';
 import { formatRemaining, remainingMs, useTimestampTimer } from '../timer';
 import { TodayStats, WeekStrip, greetingFor } from './common';
@@ -134,6 +135,12 @@ export function CheckinScreen({
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** Voice flow: live recognition state + one wrapper instance reused
+   *  across utterances. Unsupported browsers simply never show the mic. */
+  const speechSupported = useMemo(() => isSpeechSupported(), []);
+  const speechRef = useRef<SpeechInput | null>(null);
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const send = async () => {
     const text = draft.trim();
@@ -144,6 +151,36 @@ export function CheckinScreen({
     const result = await onClassify(text);
     setParsed(result);
     setClassifying(false);
+  };
+
+  /** Hold-to-talk: start recognition; live interim text fills the draft. */
+  const startVoice = () => {
+    if (speechRef.current?.active) return;
+    setVoiceError(null);
+    const input = speechRef.current ?? new SpeechInput();
+    speechRef.current = input;
+    // Preserve anything already typed; spoken text appends after it.
+    const typedBefore = draft.trim();
+    input.start({
+      onTranscript: (text) => {
+        setDraft(typedBefore ? `${typedBefore} ${text}` : text);
+      },
+      onEnd: () => {
+        setListening(false);
+        // Adopt the finalized transcript so the draft doesn't keep the
+        // interim (already-replaced) text if events fired out of order.
+        const finalText = input.transcript;
+        if (finalText.length > 0) {
+          setDraft(typedBefore ? `${typedBefore} ${finalText}` : finalText);
+        }
+      },
+      onError: (message) => setVoiceError(message),
+    });
+    setListening(true);
+  };
+
+  const stopVoice = () => {
+    speechRef.current?.stop();
   };
 
   /** One photo: compress locally, send to the vision model, show the
@@ -339,10 +376,27 @@ export function CheckinScreen({
               }
             }}
             rows={2}
-            placeholder="What needs doing?"
+            placeholder={listening ? 'Listening… speak now' : 'What needs doing?'}
             aria-label="New task message"
             className="max-h-32 flex-1 resize-none bg-transparent px-2 py-2 text-base text-ink outline-none placeholder:text-coolslate"
           />
+          {/* Mic: hold-to-talk via Web Speech API; live interim results
+              fill the textarea. Hidden entirely on unsupported browsers. */}
+          {speechSupported && (
+            <button
+              type="button"
+              aria-label={listening ? 'Stop voice input' : 'Speak your task'}
+              aria-pressed={listening}
+              onClick={() => (listening ? stopVoice() : startVoice())}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg ${
+                listening
+                  ? 'animate-pulse bg-ink text-cloud'
+                  : 'text-coolslate hover:text-ink'
+              }`}
+            >
+              🎙
+            </button>
+          )}
           <button
             type="submit"
             disabled={!canSend}
@@ -354,6 +408,9 @@ export function CheckinScreen({
         </div>
         {photoError && (
           <p className="mt-2 text-sm text-coral">{photoError}</p>
+        )}
+        {voiceError && (
+          <p className="mt-2 text-sm text-coral">{voiceError}</p>
         )}
       </form>
       <TodayStats rows={rows} />
