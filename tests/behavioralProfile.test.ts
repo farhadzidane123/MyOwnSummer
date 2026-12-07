@@ -238,8 +238,8 @@ describe('computeBehavioralProfile', () => {
     expect(p.topLowEnergyBlocker).toBe('too_big');
     expect(p.bestTimeOfDay).toBe(20);
     expect(p.adaptations.length).toBeGreaterThan(0);
-    expect(p.adaptations.some((a) => a.includes('padded'))).toBe(true);
-    // 2.3: humanized blocker copy, no raw enum leaked.
+    // Pill copy style: verb-first, screen-visible, no raw enum leaked.
+    expect(p.adaptations.some((a) => a.includes('Watch the timer'))).toBe(true);
     expect(p.adaptations.some((a) => a.includes('too big'))).toBe(true);
     expect(p.adaptations.some((a) => a.includes('too_big'))).toBe(false);
     expect(p.adaptations.some((a) => a.toLowerCase().includes('evening'))).toBe(true);

@@ -276,10 +276,12 @@ export function computeBehavioralProfile(rows: SessionRow[]): BehavioralProfile 
   const multiplierUsed = timeEstimationMultiplier !== DEFAULT_TIME_MULTIPLIER;
   if (multiplierUsed) {
     const pct = Math.round((timeEstimationMultiplier - 1) * 100);
+    // Pill voice: physical verb first, say what the user will SEE on
+    // screen, then a short hook (max ~8 words) about why it helps.
     adaptations.push(
       pct > 0
-        ? `Timer padded ${pct}% because you typically run ${timeEstimationMultiplier}x longer than you estimate.`
-        : `Timer tightened ${Math.abs(pct)}% because you usually finish faster than you estimate.`,
+        ? `Watch the timer ring: it now runs ${pct}% longer. Extra air means it closes before panic does.`
+        : `Watch the timer hit zero before you expect it: ${Math.abs(pct)}% tighter. Finishing early is the streak.`,
     );
   }
 
@@ -287,11 +289,11 @@ export function computeBehavioralProfile(rows: SessionRow[]): BehavioralProfile 
   if (stallUsed) {
     if (stallThreshold < DEFAULT_STALL_THRESHOLD) {
       adaptations.push(
-        `Showing at most ${stallThreshold} step${stallThreshold === 1 ? '' : 's'} at once — stalls rise after that point.`,
+        `Count the steps on screen: only ${stallThreshold} at once. Fewer listed means the next one is obvious.`,
       );
     } else {
       adaptations.push(
-        `Showing up to ${stallThreshold} steps at once — you hold momentum further into tasks now.`,
+        `Count the steps on screen: up to ${stallThreshold} at once. You keep momentum deeper now.`,
       );
     }
   }
@@ -309,7 +311,7 @@ export function computeBehavioralProfile(rows: SessionRow[]): BehavioralProfile 
       other: 'something else',
     };
     adaptations.push(
-      `On low-energy days your most common blocker is ${blockerLabel[topLowEnergyBlocker] ?? topLowEnergyBlocker}, so the first step starts extra small.`,
+      `Glance at your first step on tired days: it starts extra small, because ${blockerLabel[topLowEnergyBlocker] ?? topLowEnergyBlocker} is what usually stops you. One tiny step still counts.`,
     );
   }
 
@@ -322,7 +324,7 @@ export function computeBehavioralProfile(rows: SessionRow[]): BehavioralProfile 
           ? 'afternoon'
           : 'evening';
     adaptations.push(
-      `Suggesting ${label} sessions — your completion rate peaks around ${formatHour(bestTimeOfDay)}.`,
+      `Start a task around ${formatHour(bestTimeOfDay)}: that is when your rings close most often. ${label} is your window.`,
     );
   }
 
