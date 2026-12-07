@@ -14,13 +14,15 @@ export type Screen =
   | { name: 'checkin' }
   | { name: 'steps'; taskText: string; steps: GeneratedStep[]; source: 'llm' | 'fallback'; nextStepIndex: number }
   | { name: 'timer'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[]; nextStepIndex?: number }
+  | { name: 'rescue'; taskText: string; steps: GeneratedStep[]; stepIndex: number; startedAt: number; source: 'llm' | 'fallback'; reason: StallReason; microStepText: string; nextStepIndex?: number }
   | { name: 'outcome'; taskText: string; steps: GeneratedStep[]; stepIndex: number; endTimestamp: number; startedAt: number; timerEstimatedMinutes: number; source: 'llm' | 'fallback'; stallSeconds: number; stallReasons: StallReason[] }
   | { name: 'summary'; taskText: string; totalMinutes: number; stepsDone: number; stepCount: number; rescuedCount: number }
   | { name: 'wrapup' }
   | { name: 'project'; projectId: number }
   | { name: 'dayview'; dayStart: number };
 
-const RESCUE_SECONDS = 120; // the 2-minute micro-action
+const RESCUE_SECONDS = 120; // 60-second micro-action
+
 
 /** Small inline icons (no extra dependency). They inherit the text color. */
 const iconProps = {
@@ -1220,8 +1222,9 @@ export function TimerScreen({
   onStuck: (reason: StallReason) => void;
 }): JSX.Element {
   const step = screen.steps[screen.stepIndex] ?? screen.steps[0];
-  const multiplier = profile?.timeEstimationMultiplier ?? 1;
-  const rawMinutes = screen.estimatedMinutes ?? step?.estimatedMinutes ?? 3;
+  const isRescued = screen.stallReasons.length > 0;
+  const multiplier = isRescued ? 1 : (profile?.timeEstimationMultiplier ?? 1);
+  const rawMinutes = screen.timerEstimatedMinutes ?? step?.estimatedMinutes ?? 3;
   const targetMinutes = Math.max(1, Math.round(rawMinutes * multiplier));
   const targetSeconds = targetMinutes * 60;
 
@@ -1290,14 +1293,24 @@ export function TimerScreen({
         </span>
       </div>
 
-      {/* Hero action card: puts what to do above the clock */}
-      <div className="mt-3 rounded-3xl border border-ink/10 bg-cloud p-5 shadow-sm">
-        <div className="text-xs font-semibold uppercase tracking-wider text-teal">
-          Right now — just this
+      {/* Hero action card: switches to a supportive micro-step frame after rescue */}
+      <div
+        className={`mt-3 rounded-3xl border p-5 shadow-sm ${
+          isRescued ? 'border-teal/35 bg-teal/5' : 'border-ink/10 bg-cloud'
+        }`}
+      >
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-teal">
+          {isRescued && <SparkIcon />}
+          <span>{isRescued ? 'Shrunk to a 1-minute start' : 'Right now — just this'}</span>
         </div>
         <h1 className="mt-1.5 text-xl font-bold leading-snug text-ink">
           {step?.text ?? 'Focus on this step'}
         </h1>
+        {isRescued && (
+          <p className="mt-1.5 text-xs text-coolslate">
+            No pressure to finish the whole thing — just touch it for 2 minutes.
+          </p>
+        )}
       </div>
 
       {/* Calm, secondary timer ring with Pause & Hide-Digits controls */}
@@ -1406,16 +1419,28 @@ export function TimerScreen({
         {!pickingReason ? (
           <button
             type="button"
-            onClick={() => setPickingReason(true)}
+            onClick={() => {
+              if (!paused) togglePause();
+              setPickingReason(true);
+            }}
             className="flex w-full items-center justify-center gap-2 rounded-2xl border border-teal/25 bg-teal/10 px-5 py-3.5 text-sm font-semibold text-teal hover:bg-teal/15 active:scale-[0.99]"
           >
             <ShrinkIcon />
-            <span>Make this step smaller</span>
+            <span>{isRescued ? 'Still stuck — adjust' : 'Make this step smaller'}</span>
           </button>
         ) : (
           <div className="rounded-2xl border border-teal/25 bg-cloud p-3.5 shadow-xs">
-            <div className="text-xs font-medium text-coolslate">
-              What got in the way? (1 tap)
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-coolslate">
+                What got in the way? (1 tap)
+              </span>
+              <button
+                type="button"
+                onClick={() => setPickingReason(false)}
+                className="text-xs font-medium text-coolslate hover:text-ink"
+              >
+                Cancel
+              </button>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {STALL_CHOICES.map((choice) => (
@@ -1432,6 +1457,94 @@ export function TimerScreen({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const RESCUE_HEADER: Record<StallReason, { title: string; subtitle: string }> = {
+  too_big: {
+    title: "Let's shrink this to 60 seconds",
+    subtitle: 'Forget finishing — just touch the very first piece for one minute.',
+  },
+  unclear: {
+    title: 'One obvious first move',
+    subtitle: 'No planning needed. Just do this single setup action.',
+  },
+  distracted: {
+    title: 'Gentle 60-second reset',
+    subtitle: 'No guilt. Just bring this one thing back in front of you.',
+  },
+};
+
+function buildMicroStep(rawText: string, reason: StallReason): string {
+  const base = rawText.replace(/\s*—\s*just.*$/i, '').trim();
+  if (reason === 'unclear') {
+    return `Just open the file, tab, or object for "${base}" — don't write or organize anything yet.`;
+  }
+  if (reason === 'distracted') {
+    return `Put just "${base}" in front of you and look at it for 60 seconds.`;
+  }
+  return `Do just 60 seconds of "${base}" — you have full permission to stop when the minute ends.`;
+}
+
+export function RescueScreen({
+  screen,
+  onAccept,
+  onSkip,
+}: {
+  screen: Extract<Screen, { name: 'rescue' }>;
+  onAccept: () => void;
+  onSkip: () => void;
+}): JSX.Element {
+  const copy = RESCUE_HEADER[screen.reason] ?? RESCUE_HEADER.too_big;
+
+  return (
+    <div className="px-4 py-6">
+      {/* Working-memory anchor */}
+      <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-ink/10 bg-cloud px-3 py-1 text-xs shadow-2xs">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal" aria-hidden />
+        <span className="truncate font-medium text-ink">{screen.taskText}</span>
+      </div>
+
+      {/* Short, blame-free validation */}
+      <h1 className="mt-4 text-2xl font-bold tracking-tight text-ink">{copy.title}</h1>
+      <p className="mt-1 text-sm text-coolslate">{copy.subtitle}</p>
+
+      {/* Single 60-second micro-step hero card + one primary CTA */}
+      <div className="mt-6 rounded-3xl border border-teal/30 bg-cloud p-5 shadow-md">
+        <div className="flex items-center justify-between text-xs font-semibold text-teal">
+          <span className="inline-flex items-center gap-1.5 uppercase tracking-wider">
+            <SparkIcon />
+            <span>60-second micro-step</span>
+          </span>
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <ClockIcon />
+            <span>1 min</span>
+          </span>
+        </div>
+
+        <p className="mt-3 text-xl font-bold leading-snug text-ink">
+          {screen.microStepText}
+        </p>
+
+        <button
+          type="button"
+          onClick={onAccept}
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-teal px-5 py-4 text-base font-semibold text-cloud shadow-sm transition-transform active:scale-[0.99]"
+        >
+          <PlayIcon />
+          <span>Try this tiny step</span>
+        </button>
+      </div>
+
+      {/* Single low-pressure off-ramp */}
+      <button
+        type="button"
+        onClick={onSkip}
+        className="mt-4 w-full py-2 text-center text-sm font-medium text-coolslate underline-offset-4 hover:text-ink hover:underline"
+      >
+        Skip this step for now
+      </button>
     </div>
   );
 }
@@ -1635,7 +1748,7 @@ export function SummaryScreen({
           onClick={onWrapUp}
           className="w-full rounded-2xl bg-cloud px-5 py-4 text-lg font-medium text-ink"
         >
-          I'm done for now
+          Stop on a win?
         </button>
       </div>
     </div>
@@ -2338,10 +2451,6 @@ export function useAnchorFlow(
 
   const stuck = useCallback(
     (reason: StallReason) => {
-      // 1.6: capture stall start (once) and write a partial session row
-      // immediately so the rescue is durable in IndexedDB, not just state.
-      // The stall window starts at TIMER start — the real stall is all the
-      // time the user sat there before tapping, not just time after the tap.
       if (stallStartRef.current === null) {
         stallStartRef.current = timerStartRef.current ?? Date.now();
       }
@@ -2351,62 +2460,54 @@ export function useAnchorFlow(
       setScreen((prev) => {
         if (prev.name !== 'timer') return prev;
 
-        // Capture the ORIGINAL estimate before the rescue mutation so
-        // logOutcome can write it into the row. The rescue changes the
-        // step's estimatedMinutes to <= 2 for display/timer purposes only.
         const curBefore = prev.steps[prev.stepIndex];
         if (curBefore && originalEstimateRef.current === null) {
           originalEstimateRef.current = curBefore.estimatedMinutes;
         }
 
-        // Shrink the current step to a 2-minute micro-action for the TIMER
-        // and the display. Strip any previous rescue suffix first so repeat
-        // taps never stack "just start, 2 minutes only" onto itself.
+        const microStepText = curBefore
+          ? buildMicroStep(curBefore.text, reason)
+          : 'Just open what you need and look at it for 60 seconds.';
+
         const steps = [...prev.steps];
-        const cur = steps[prev.stepIndex];
-        if (cur) {
-          const stripped = cur.text.split(' — just start')[0];
+        if (curBefore) {
           steps[prev.stepIndex] = {
-            ...cur,
-            text: `${stripped} — just start, 2 minutes only`,
-            estimatedMinutes: Math.min(cur.estimatedMinutes, 2),
+            ...curBefore,
+            text: microStepText,
+            estimatedMinutes: 1,
           };
         }
 
         const partial: SessionRow = {
-          // id set only when updating the existing stalled row; addSession
-          // strips undefined and lets autoIncrement assign a fresh key.
           id: stalledRowRef.current?.id,
           startedAt: prev.startedAt,
           hourOfDay: new Date(prev.startedAt).getHours(),
           energy,
           taskText: prev.taskText,
           stepIndex: prev.stepIndex,
-          stepText: steps[prev.stepIndex]?.text ?? '',
-          // Row keeps the ORIGINAL estimate; the rescue duration lives in
-          // stallSeconds/wasRescued, not in estimatedMinutes.
-          estimatedMinutes: originalEstimateRef.current ?? prev.steps[prev.stepIndex]?.estimatedMinutes ?? 5,
+          stepText: microStepText,
+          estimatedMinutes: originalEstimateRef.current ?? curBefore?.estimatedMinutes ?? 5,
           endTimestamp: now + RESCUE_SECONDS * 1000,
           stallSeconds: Math.round((now - stallStartRef.current!) / 1000),
           stallReasons: [...stallReasonsRef.current],
           stepCount: prev.steps.length,
           wasRescued: true,
         };
-        // Schedule the DB write OUTSIDE the updater (once per tap): React
-        // StrictMode double-invokes updaters, and a write inside would
-        // insert duplicate partial rows.
         pendingStallRowRef.current = partial;
 
         return {
-          ...prev,
+          name: 'rescue',
+          taskText: prev.taskText,
           steps,
-          endTimestamp: now + RESCUE_SECONDS * 1000,
-          stallSeconds: Math.round((now - stallStartRef.current!) / 1000),
-          stallReasons: [...stallReasonsRef.current],
+          stepIndex: prev.stepIndex,
+          startedAt: prev.startedAt,
+          source: prev.source,
+          reason,
+          microStepText,
+          nextStepIndex: prev.nextStepIndex,
         };
       });
-      // The updater may run twice (StrictMode); the ref is idempotent so
-      // exactly one write is scheduled per tap.
+
       if (pendingStallRowRef.current) {
         void addRow(pendingStallRowRef.current).then((saved) => {
           stalledRowRef.current = saved;
@@ -2418,11 +2519,46 @@ export function useAnchorFlow(
     [energy, addRow],
   );
 
+  const acceptRescue = useCallback(() => {
+    const now = Date.now();
+    setScreen((prev) => {
+      if (prev.name !== 'rescue') return prev;
+      const endTimestamp = now + RESCUE_SECONDS * 1000;
+      const stallSeconds = stallStartRef.current
+        ? Math.round((now - stallStartRef.current) / 1000)
+        : 0;
+      persistence?.save({
+        key: 'current',
+        taskText: prev.taskText,
+        steps: prev.steps,
+        stepIndex: prev.stepIndex,
+        endTimestamp,
+        startedAt: prev.startedAt,
+        source: prev.source,
+        held: false,
+        nextStepIndex: prev.nextStepIndex ?? prev.stepIndex,
+      });
+      return {
+        name: 'timer',
+        taskText: prev.taskText,
+        steps: prev.steps,
+        stepIndex: prev.stepIndex,
+        endTimestamp,
+        startedAt: prev.startedAt,
+        timerEstimatedMinutes: 1,
+        source: prev.source,
+        stallSeconds,
+        stallReasons: [...stallReasonsRef.current],
+        nextStepIndex: prev.nextStepIndex,
+      };
+    });
+  }, [persistence]);
+
   const logOutcome = useCallback(
     async (outcome: Outcome, obstacle?: Obstacle, felt?: EnergyLevel) => {
       // 1A: logOutcome runs from BOTH the outcome screen (full reflection)
       // and the timer screen (plain "done" tap — no reflection in between).
-      if (screen.name !== 'outcome' && screen.name !== 'timer') return;
+      if (screen.name !== 'outcome' && screen.name !== 'timer' && screen.name !== 'rescue') return;
       // Double-tap guard: a second tap lands before the screen transition
       // finishes; it must not insert a second row.
       if (loggingRef.current) return;
@@ -2442,7 +2578,7 @@ export function useAnchorFlow(
           // Rescued rows: write the ORIGINAL estimate, not the mutated 2-minute
           // value, so the multiplier never learns from rescue durations.
           estimatedMinutes: originalEstimateRef.current ?? screen.steps[screen.stepIndex]?.estimatedMinutes ?? 5,
-          endTimestamp: screen.endTimestamp,
+          endTimestamp: screen.name === 'rescue' ? finishedAt : screen.endTimestamp,
           actualMinutes: Math.max(1, Math.round((finishedAt - screen.startedAt) / 60_000)),
           outcome,
           obstacle,
@@ -2624,6 +2760,16 @@ export function useAnchorFlow(
         case 'project':
         case 'dayview':
           return { name: 'checkin' };
+        case 'timer':
+        case 'rescue':
+        case 'outcome':
+          return {
+            name: 'steps',
+            taskText: prev.taskText,
+            steps: prev.steps,
+            source: prev.source,
+            nextStepIndex: prev.stepIndex,
+          };
         default:
           return prev;
       }
@@ -2700,6 +2846,7 @@ export function useAnchorFlow(
     startTaskText,
     startStep,
     stuck,
+    acceptRescue,
     finishStep,
     logOutcome,
     goBack,
