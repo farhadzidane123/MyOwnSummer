@@ -292,6 +292,20 @@ export async function updateTaskStatus(
   );
 }
 
+/** Rename a task (read-then-put keeps status/projectsId intact). Used
+ *  when a pre-filed task's chip is edited before its breakdown starts. */
+export async function updateTaskTitle(
+  db: AnchorDB,
+  id: number,
+  title: string,
+): Promise<void> {
+  const row = await tx<TaskRow | undefined>(db, STORE_TASKS, 'readonly', (s) => s.get(id));
+  if (!row) return;
+  await tx<unknown>(db, STORE_TASKS, 'readwrite', (s) =>
+    s.put({ ...row, title: title.trim() }) as unknown as IDBRequest<unknown>,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Active session (v4) — the in-flight timer state
 // ---------------------------------------------------------------------------
