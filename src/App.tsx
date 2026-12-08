@@ -45,6 +45,7 @@ export default function App(): JSX.Element {
     demoState,
     demoBusy,
     storageError,
+    db,
     setDemo,
     addRow,
     updateRow,
@@ -77,12 +78,12 @@ export default function App(): JSX.Element {
 
   const inboxProject = projects.find((p) => p.name === 'Inbox') ?? null;
   useEffect(() => {
-    if (inboxProject || storageError) return;
-    if (tasks.length > 0 || projects.length > 0) {
-      void createProject('Inbox');
-    }
+    if (inboxProject || storageError || !db) return;
+    // The Inbox must exist on a fresh DB too, or every filed task is
+    // silently dropped (resolveProjectsId falls back to it).
+    void createProject('Inbox');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inboxProject, projects.length, tasks.length, storageError]);
+  }, [inboxProject, db, storageError]);
 
   const goHomeFromFlow = useCallback(() => {
     if (flow.screen.name === 'timer') {
