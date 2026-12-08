@@ -910,8 +910,28 @@ export function CheckinScreen({
           aria-expanded={showMore}
           className="mt-4 text-sm font-medium text-coolslate underline-offset-4 hover:text-ink hover:underline"
         >
-          {showMore ? 'Show less' : 'See all tasks and projects'}
+          {showMore ? 'Show less' : `See all tasks and projects (${openTasksNewestFirst.length - 1} more)`}
         </button>
+      )}
+
+      {/* Unchosen tasks from the same breakdown stay visible on Home
+          without any toggle, so finishing one never hides the rest. */}
+      {!showMore && otherUnfinished.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {otherUnfinished.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onStartTask(t.title)}
+              className="flex w-full items-center justify-between rounded-2xl border border-ink/5 bg-cloud px-4 py-3 text-left shadow-2xs hover:bg-ice"
+            >
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                {t.title}
+              </span>
+              <span className="ml-3 shrink-0 text-xs font-medium text-teal">Continue</span>
+            </button>
+          ))}
+        </div>
       )}
 
       {showMore && otherUnfinished.length > 0 && (
