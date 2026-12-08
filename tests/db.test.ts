@@ -26,6 +26,7 @@ import {
   putActiveSession,
   putSession,
   updateProjectNotes,
+  updateTaskTitle,
   updateTaskStatus,
   type AnchorDB,
   type SessionRow,
@@ -265,5 +266,25 @@ describe('deleteProject', () => {
 
   it('is a no-op for a missing project id', async () => {
     await expect(deleteProject(db, 9999)).resolves.toBeUndefined();
+  });
+});
+
+describe('updateTaskTitle', () => {
+  it('renames a task keeping id, status, and project', async () => {
+    const project = await addProject(db, 'Rename test');
+    const task = await addTask(db, { projectsId: project.id!, title: 'old title', status: 'open' });
+    await updateTaskTitle(db, task.id!, 'new title');
+    const tasks = await getTasks(db);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.title).toBe('new title');
+    expect(tasks[0]?.id).toBe(task.id);
+    expect(tasks[0]?.status).toBe('open');
+    expect(tasks[0]?.projectsId).toBe(project.id);
+  });
+
+  it('is a no-op for a missing task id', async () => {
+    await expect(updateTaskTitle(db, 9999, 'ghost')).resolves.toBeUndefined();
+    const tasks = await getTasks(db);
+    expect(tasks).toHaveLength(0);
   });
 });

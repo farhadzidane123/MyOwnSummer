@@ -285,6 +285,8 @@ export function CheckinScreen({
   onPickDay,
   onClassify,
   onAssignProject,
+  onFileTasks,
+  onRenameTask,
   onCreateProject,
   onOpenInsights,
   projects,
@@ -304,7 +306,12 @@ export function CheckinScreen({
   /** Classify the raw message (LLM with local-heuristic fallback); returns
    *  the parsed result used to render confirm chips. */
   onClassify: (taskText: string) => Promise<ClassifiedMessage>;
-  /** File a confirmed task into a project by name (no-op when null). */
+  /** File EVERY parsed task at classification time (project or Inbox) so
+   *  unchosen ones are never lost. Confirming a chip only starts it. */
+  onFileTasks: (tasks: string[], project: string | null) => void;
+  /** Rename the pre-filed row for an edited chip (keeps id/status). */
+  onRenameTask: (oldTitle: string, newTitle: string, project: string | null) => void;
+  /** Legacy single-task filing (kept for non-classification paths). */
   onAssignProject: (taskText: string, project: string | null) => void;
   /** Create a project from the picker and select it immediately. */
   onCreateProject: (name: string) => Promise<ProjectRow | null>;
@@ -340,6 +347,9 @@ export function CheckinScreen({
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const projectMenuRef = useRef<HTMLDivElement>(null);
+  /** Titles filed for the current parsed result, so an edited chip can
+   *  rename its pre-created row instead of filing a duplicate. */
+  const [filedTitles, setFiledTitles] = useState<string[]>([]);
   /** Home stays calm: one "pick up" card by default, the rest on demand. */
   const [showMore, setShowMore] = useState(false);
 
@@ -416,6 +426,11 @@ export function CheckinScreen({
     setClassifying(true);
     setParsed(null);
     const result = await onClassify(text);
+    // Persist EVERY parsed task now: confirm chooses which to start,
+    // but nothing the classifier found may ever be lost.
+    const project = effectiveProject(result.project);
+    onFileTasks(result.tasks, project);
+    setFiledTitles(result.tasks);
     setParsed(result);
     setClassifying(false);
   };
@@ -453,6 +468,8 @@ export function CheckinScreen({
   const handleAttachment = async (file: File) => {
     if (!isImageFile(file)) {
       const taskText = taskFromFile(file);
+      onFileTasks([taskText], effectiveProject(null));
+      setFiledTitles([taskText]);
       setParsed({ intent: 'single', tasks: [taskText], project: null });
       return;
     }
@@ -471,6 +488,9 @@ export function CheckinScreen({
         setPhotoError("I couldn't spot any tasks in that photo.");
         return;
       }
+      const project = effectiveProject(null);
+      onFileTasks(tasks, project);
+      setFiledTitles(tasks);
       setParsed({ intent: tasks.length > 1 ? 'multi' : 'single', tasks, project: null });
     } catch (err) {
       setPhotoError(err instanceof Error ? err.message : "Couldn't read that photo. Try again?");
@@ -479,11 +499,15 @@ export function CheckinScreen({
     }
   };
 
-  const confirmTask = (taskText: string, project: string | null) => {
+  /** Confirm a chip: the task was already filed at classification time,
+   *  so this only STARTS it. An edited chip renames the filed row. */
+  const confirmTask = (taskText: string, original: string | null, project: string | null) => {
     setParsed(null);
     setPickedProjectId(null);
+    if (original !== null && original !== taskText && filedTitles.includes(original)) {
+      onRenameTask(original, taskText, project);
+    }
     onStartTask(taskText);
-    onAssignProject(taskText, project);
   };
 
   /** Low-friction entry chips to bypass blank-page task paralysis. */
@@ -826,19 +850,21 @@ export function CheckinScreen({
             <ParsedChip
               task={parsed.tasks[0] ?? ''}
               project={effectiveProject(parsed.project)}
-              onConfirm={() => confirmTask(parsed.tasks[0] ?? '', effectiveProject(parsed.project))}
-              onEdit={(task) => confirmTask(task, effectiveProject(parsed.project))}
+              onConfirm={() => confirmTask(parsed.tasks[0] ?? '', parsed.tasks[0] ?? '', effectiveProject(parsed.project))}
+              onEdit={(task) => confirmTask(task, parsed.tasks[0] ?? '', effectiveProject(parsed.project))}
             />
           ) : (
             <>
-              <p className="text-sm text-coolslate">That's a few things. Which one first?</p>
+              <p className="text-sm text-coolslate">
+                That's a few things. All saved for later. Which one first?
+              </p>
               {parsed.tasks.map((t) => (
                 <ParsedChip
                   key={t}
                   task={t}
                   project={effectiveProject(parsed.project)}
-                  onConfirm={() => confirmTask(t, effectiveProject(parsed.project))}
-                  onEdit={(task) => confirmTask(task, effectiveProject(parsed.project))}
+                  onConfirm={() => confirmTask(t, t, effectiveProject(parsed.project))}
+                  onEdit={(task) => confirmTask(task, t, effectiveProject(parsed.project))}
                 />
               ))}
             </>

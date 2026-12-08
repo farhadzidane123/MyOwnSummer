@@ -22,6 +22,7 @@ import {
   setMeta,
   updateProjectNotes,
   updateTaskStatus,
+  updateTaskTitle,
 } from './db/schema';
 import type { AnchorDB, ActiveSessionRow, ProjectRow, SessionRow, TaskRow } from './db/schema';
 import { computeBehavioralProfile } from './profile/behavioralProfile';
@@ -159,6 +160,16 @@ export function useAnchorStore() {
     [db, refresh],
   );
 
+  /** Rename a pre-filed task (chip edited before its breakdown started). */
+  const renameTask = useCallback(
+    async (taskId: number, title: string): Promise<void> => {
+      if (!db || !title.trim()) return;
+      await updateTaskTitle(db, taskId, title);
+      await refresh(db);
+    },
+    [db, refresh],
+  );
+
   /** Persist freeform notes on a project (v5). */
   const updateNotes = useCallback(
     async (projectId: number, notes: string): Promise<void> => {
@@ -228,6 +239,7 @@ export function useAnchorStore() {
     createProject,
     createTask,
     setTaskDone,
+    renameTask,
     updateNotes,
     removeProject,
     saveActiveSession,

@@ -51,6 +51,7 @@ export default function App(): JSX.Element {
     createProject,
     createTask,
     setTaskDone,
+    renameTask,
     updateNotes,
     removeProject,
     saveActiveSession,
@@ -116,22 +117,56 @@ export default function App(): JSX.Element {
     [projects],
   );
 
-  const assignProject = useCallback(
-    (taskText: string, project: string | null) => {
+  /** Resolve the project a parsed task belongs to: name match first,
+   *  Inbox parking lot as the fallback. Null when neither exists yet. */
+  const resolveProjectsId = useCallback(
+    (project: string | null): number | null => {
       if (project) {
         const match = projects.find(
           (p) => p.name.toLowerCase() === project.toLowerCase(),
         );
-        if (match?.id !== undefined) {
-          void createTask({ projectsId: match.id, title: taskText, status: 'open' });
-          return;
-        }
+        if (match?.id !== undefined) return match.id;
       }
-      if (inboxProject?.id !== undefined) {
-        void createTask({ projectsId: inboxProject.id, title: taskText, status: 'open' });
+      return inboxProject?.id ?? null;
+    },
+    [projects, inboxProject],
+  );
+
+  const assignProject = useCallback(
+    (taskText: string, project: string | null) => {
+      const projectsId = resolveProjectsId(project);
+      if (projectsId !== null) {
+        void createTask({ projectsId, title: taskText, status: 'open' });
       }
     },
-    [projects, createTask, inboxProject],
+    [resolveProjectsId, createTask],
+  );
+
+  /** File EVERY parsed task at classification time so unchosen ones are
+   *  never lost. Confirming a chip later only starts its breakdown. */
+  const fileTasks = useCallback(
+    (tasks: string[], project: string | null) => {
+      for (const task of tasks) {
+        const projectsId = resolveProjectsId(project);
+        if (projectsId !== null) {
+          void createTask({ projectsId, title: task, status: 'open' });
+        }
+      }
+    },
+    [resolveProjectsId, createTask],
+  );
+
+  /** Rename the pre-filed row for an edited chip (keeps id/status). */
+  const renameTaskByTitle = useCallback(
+    (oldTitle: string, newTitle: string, project: string | null) => {
+      const projectsId = resolveProjectsId(project);
+      if (projectsId === null) return;
+      const match = tasks.find(
+        (t) => t.projectsId === projectsId && t.status === 'open' && t.title === oldTitle,
+      );
+      if (match?.id !== undefined) void renameTask(match.id, newTitle);
+    },
+    [tasks, resolveProjectsId, renameTask],
   );
 
   const bannerSession =
@@ -225,6 +260,8 @@ export default function App(): JSX.Element {
               initialDraft={flow.taskDraft}
               onStartTask={flow.startTaskText}
               onClassify={classifyMessage}
+              onFileTasks={fileTasks}
+              onRenameTask={renameTaskByTitle}
               onAssignProject={assignProject}
               onCreateProject={createProject}
               onOpenProject={(projectId) => flow.setScreenProject(projectId)}
