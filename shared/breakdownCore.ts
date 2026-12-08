@@ -28,7 +28,10 @@ const MAX_TASK_TEXT_LENGTH = 500;
 // Shared guards reused by both endpoints (breakdown + parse-image)
 // ---------------------------------------------------------------------------
 
-/** Origin allowlist check: 403 Response when the caller is not allowed. */
+/** Origin allowlist check: 403 Response when the caller is not allowed.
+ *  An entry ending in `*` (e.g. https://*.vercel.app) matches any origin
+ *  under that domain prefix — used for Vercel preview deployments, whose
+ *  URLs are per-branch and unknowable in advance. */
 export function guardOrigin(request: Request, env: ProxyEnv): Response | null {
   const origin = request.headers.get('Origin') ?? request.headers.get('Referer') ?? '';
   const allowedOrigins = (env.ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
@@ -37,7 +40,18 @@ export function guardOrigin(request: Request, env: ProxyEnv): Response | null {
     .filter(Boolean);
   const originOk =
     origin === '' || // non-browser clients (curl, wrangler) for ops testing
-    allowedOrigins.some((allowed) => origin === allowed || origin.startsWith(`${allowed}/`));
+    allowedOrigins.some((allowed) => {
+      // Wildcard entry, e.g. https://my-own-summer-*.vercel.app: match
+      // any host under that domain (Vercel preview URLs are per-branch
+      // and unknowable in advance). A single * splits into prefix+suffix.
+      const star = allowed.indexOf('*');
+      if (star !== -1) {
+        const pre = allowed.slice(0, star);
+        const post = allowed.slice(star + 1);
+        return origin.startsWith(pre) && origin.endsWith(post) && origin.length >= pre.length + post.length;
+      }
+      return origin === allowed || origin.startsWith(`${allowed}/`);
+    });
   return originOk ? null : json({ error: 'origin not allowed' }, 403);
 }
 

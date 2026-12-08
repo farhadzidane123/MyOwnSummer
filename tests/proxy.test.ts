@@ -58,3 +58,26 @@ describe('shared proxy core', () => {
     expect(res.headers.get('Allow')).toBe('POST');
   });
 });
+
+describe('guardOrigin wildcard entries', () => {
+  const WILDCARD_ENV = {
+    ...CONFIGURED_ENV,
+    ALLOWED_ORIGINS: 'https://my-own-summer.vercel.app,https://my-own-summer-*.vercel.app',
+  };
+
+  it('allows a Vercel preview URL matching the wildcard', async () => {
+    const res = await handleBreakdownPost(
+      post({ taskText: 'x' }, 'https://my-own-summer-git-feature.vercel.app'),
+      WILDCARD_ENV,
+    );
+    expect(res.status).not.toBe(403);
+  });
+
+  it('still rejects origins outside the wildcard', async () => {
+    const res = await handleBreakdownPost(
+      post({ taskText: 'x' }, 'https://evil.vercel.app'),
+      WILDCARD_ENV,
+    );
+    expect(res.status).toBe(403);
+  });
+});
